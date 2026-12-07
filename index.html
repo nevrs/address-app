@@ -14,7 +14,27 @@
   #top { padding: calc(env(safe-area-inset-top) + 10px) 14px 10px; background: #fff; border-bottom: 1px solid #ddd; }
   #addr { font-size: 22px; font-weight: 700; line-height: 1.3; word-break: break-all; }
   #sub { font-size: 13px; color: #666; margin-top: 2px; }
-  #map { flex: 1; min-height: 200px; }
+  #map { flex: 1; min-height: 200px; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+  #searchForm { display: flex; gap: 8px; margin-top: 8px; }
+  #q { flex: 1; min-width: 0; font-size: 17px; padding: 9px; border: 1px solid #bbb; border-radius: 8px; }
+  #results { max-height: 30vh; overflow-y: auto; font-size: 15px; }
+  #results:empty { display: none; }
+  #results div { padding: 10px 2px; border-top: 1px solid #eee; word-break: break-all; }
+  #results .none { color: #666; }
+  #sel { padding: 10px 14px; background: #fff; border-top: 1px solid #ddd; }
+  #selAddr { font-size: 17px; font-weight: 700; word-break: break-all; }
+  #selNote { font-size: 13px; color: #8a5300; margin-top: 4px; }
+  #selNote:empty { display: none; }
+  .selrow { display: flex; gap: 8px; margin-top: 8px; }
+  .selrow .primary { flex: 1; }
+  #bingDlg { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; padding: 0 0 env(safe-area-inset-bottom); border-radius: 0; }
+  #bingDlg[open] { display: flex; flex-direction: column; }
+  #bingBar { display: flex; gap: 8px; padding: calc(env(safe-area-inset-top) + 8px) 12px 6px; background: #fff; }
+  #bingNote { font-size: 13px; color: #555; padding: 0 12px 6px; background: #fff; }
+  #bingBox { position: relative; flex: 1; min-height: 0; }
+  #bingFrame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+  #bingDot { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%;
+    border: 3px solid #e8710a; background: rgba(232,113,10,.12); box-shadow: 0 0 0 1.5px #fff; pointer-events: none; }   /* 輪にして番号を隠さない */
   #bar { display: flex; gap: 8px; padding: 10px 14px calc(env(safe-area-inset-bottom) + 10px); background: #fff; border-top: 1px solid #ddd; }
   button { font-size: 16px; padding: 10px 14px; border: 1px solid #bbb; border-radius: 10px; background: #f7f7f7; }
   button.primary { background: #1a73e8; color: #fff; border-color: #1a73e8; }
@@ -35,13 +55,39 @@
 <div id="top">
   <div id="addr">位置を取得中</div>
   <div id="sub"></div>
+  <form id="searchForm">
+    <input id="q" type="search" placeholder="住所を検索" enterkeyhint="search" autocomplete="off" autocapitalize="off">
+    <button class="primary">検索</button>
+  </form>
+  <div id="results"></div>
 </div>
 <div id="map"></div>
+<div id="sel" hidden>
+  <div id="selAddr"></div>
+  <div id="selNote"></div>
+  <div class="selrow">
+    <button id="selFix" class="primary">住所を訂正</button>
+    <button id="selClose">閉じる</button>
+  </div>
+</div>
 <div id="nearby"></div>
 <div id="bar">
   <button id="locate" class="primary">現在地</button>
+  <button id="bingBtn">番号地図</button>
   <button id="syncBtn">同期</button>
 </div>
+
+<dialog id="bingDlg">
+  <div id="bingBar">
+    <button id="bingClose">閉じる</button>
+    <button id="bingHere">現在地で開き直す</button>
+  </div>
+  <div id="bingNote"></div>
+  <div id="bingBox">
+    <iframe id="bingFrame" title="番号つき地図" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin"></iframe>
+    <div id="bingDot"></div>
+  </div>
+</dialog>
 
 <dialog id="syncDlg">
   <div style="font-size:17px;font-weight:700">同期（GitHub）</div>
@@ -237,12 +283,13 @@ async function openPin(pin) {
   if (a) { editing.candidate = a; editing.candidateAt = new Date().toISOString(); }
   $("cand").textContent = a ? "候補: " + a : "候補なし";
 }
-async function openNewPin(lat, lng) {
-  editing = { id: null, lat, lng, candidate: "", candidateAt: null };
+async function openNewPin(lat, lng, known) {   // known: 選択時に取得済みの住所（あれば再取得しない）
+  editing = { id: null, lat, lng, candidate: known || "", candidateAt: known ? new Date().toISOString() : null };
   $("fAddr").value = ""; $("fStatus").value = "表記違い"; $("fMemo").value = "";
   $("pinDelete").style.display = "none";
-  $("cand").textContent = "住所候補を取得中";
+  $("cand").textContent = known ? "候補: " + known : "住所候補を取得中";
   $("pinDlg").showModal();
+  if (known) return;
   const target = editing;
   const a = await reverseGeocode(lat, lng);
   if (editing !== target) return;
@@ -265,6 +312,7 @@ $("pinSave").onclick = async () => {
   pins = await dbAll();
   renderMarkers();
   $("pinDlg").close();
+  clearSel();
   sync();
 };
 $("pinDelete").onclick = async () => {
@@ -272,8 +320,170 @@ $("pinDelete").onclick = async () => {
   pins = await dbAll();
   renderMarkers();
   $("pinDlg").close();
+  clearSel();
   sync();
 };
+
+// ---- selected point (長押し・検索結果で選んだ場所。住所を出して訂正に進める) ----
+let sel = null, selMarker = null, selSeq = 0;   // sel: {lat, lng, address, approx, near}
+function clearSel() {
+  sel = null; selSeq++;
+  if (selMarker) { selMarker.setMap(null); selMarker = null; }
+  $("sel").hidden = true;
+}
+function renderSelNote() {
+  const notes = [];
+  if (sel.near) notes.push("この近くに訂正済み: " + displayAddress(sel.near));
+  if (sel.approx) notes.push("位置はおおよそ。正確な場所は長押しで選べる");
+  $("selNote").textContent = notes.join(" / ");
+}
+async function selectPoint(lat, lng, known, approx) {   // known: 住所が分かっていれば渡す（検索結果）
+  const seq = ++selSeq;
+  $("results").textContent = "";   // どの経路で選んでも検索結果の一覧は閉じる
+  const here = { lat, lng };
+  const hit = pins.map(p => ({ p, d: dist(here, p) })).filter(x => x.d <= 15).sort((a, b) => a.d - b.d)[0];
+  sel = { lat, lng, address: known || "", approx: !!approx, near: hit ? hit.p : null };
+  if (!selMarker) {
+    selMarker = new google.maps.Marker({ map, zIndex: 999,
+      icon: { path: google.maps.SymbolPath.CIRCLE, scale: 10, fillColor: "#e8710a", fillOpacity: 1, strokeColor: "#fff", strokeWeight: 3 } });
+  }
+  selMarker.setPosition(here);
+  $("sel").hidden = false;
+  $("selAddr").textContent = known || "住所を取得中";
+  $("selFix").textContent = sel.near ? "訂正を編集" : "住所を訂正";
+  renderSelNote();
+  if (known) return;
+  const a = await reverseGeocode(lat, lng);
+  if (seq !== selSeq) return;   // 取得中に選び直された・閉じられた
+  sel.address = a;
+  $("selAddr").textContent = a || "住所を取得できなかった";
+}
+$("selFix").onclick = () => {
+  if (!sel) return;
+  const near = sel.near && pins.find(p => p.id === sel.near.id);   // 選んだあとの同期で消えた・変わったときに備えて引き直す
+  // 検索結果の住所は位置がおおよそのとき使わない（その点の住所ではないため）。点を逆引きし直す
+  if (near) openPin(near); else openNewPin(sel.lat, sel.lng, sel.approx ? "" : sel.address);
+};
+$("selClose").onclick = clearSel;
+
+// ---- long press (iPhone は長押しの標準イベントが出ないので自前で判定する) ----
+function attachLongPress(el, cb, ms = 500, tol = 10) {
+  let timer = null, id = null, x0 = 0, y0 = 0;
+  const cancel = () => { clearTimeout(timer); timer = null; id = null; };
+  el.addEventListener("pointerdown", e => {
+    if (e.pointerType === "mouse") return;   // マウスは右クリック（contextmenu）で
+    if (!e.isPrimary || timer) { cancel(); return; }   // 2本目の指 = ピンチ（1本目がドラッグで取り消された後でも見分ける）
+    id = e.pointerId; x0 = e.clientX; y0 = e.clientY;
+    timer = setTimeout(() => { timer = null; cb(x0, y0); }, ms);
+  }, true);
+  el.addEventListener("pointermove", e => {
+    if (timer && e.pointerId === id && Math.hypot(e.clientX - x0, e.clientY - y0) > tol) cancel();   // ドラッグ
+  }, true);
+  el.addEventListener("pointerup", cancel, true);
+  el.addEventListener("pointercancel", cancel, true);
+}
+let proj = null, lastPickAt = 0;
+function setupLongPress() {
+  const ov = new google.maps.OverlayView();   // 画面上の位置 → 座標の変換に使う
+  ov.onAdd = () => {}; ov.onRemove = () => {};
+  ov.draw = function () { proj = this.getProjection(); };
+  ov.setMap(map);
+  const el = $("map");
+  const pick = (cx, cy) => {
+    if (!proj || Date.now() - lastPickAt < 1000) return;   // 長押しと contextmenu の二重発火を防ぐ
+    const r = el.getBoundingClientRect();
+    const ll = proj.fromContainerPixelToLatLng(new google.maps.Point(cx - r.left, cy - r.top));
+    if (!ll) return;
+    lastPickAt = Date.now();
+    if (navigator.vibrate) navigator.vibrate(20);
+    selectPoint(ll.lat(), ll.lng());
+  };
+  attachLongPress(el, pick);
+  el.addEventListener("contextmenu", e => { e.preventDefault(); pick(e.clientX, e.clientY); });   // PCの右クリック・Androidの長押し
+}
+
+// ---- search (住所検索: Geocoding API。長押しと同じ「選んだ場所」に載せる) ----
+function showResult(r) {
+  const loc = r.geometry.location, lat = loc.lat(), lng = loc.lng(), lt = r.geometry.location_type;
+  if (lt === "ROOFTOP" || lt === "RANGE_INTERPOLATED") { map.setCenter({ lat, lng }); map.setZoom(18); }
+  else if (r.geometry.viewport) map.fitBounds(r.geometry.viewport);
+  else { map.setCenter({ lat, lng }); map.setZoom(16); }
+  $("results").textContent = "";
+  selectPoint(lat, lng, cleanAddr(r.formatted_address), lt !== "ROOFTOP");
+}
+function resultsMsg(text) {
+  const d = document.createElement("div");
+  d.className = "none"; d.textContent = text;
+  $("results").replaceChildren(d);
+}
+$("searchForm").onsubmit = async e => {
+  e.preventDefault();
+  const q = $("q").value.trim();
+  if (!q) return;
+  $("q").blur();
+  if (!geocoder) { resultsMsg("地図が読み込まれていない"); return; }
+  resultsMsg("検索中");
+  const req = { address: q, region: "jp", componentRestrictions: { country: "JP" } };
+  const b = map.getBounds();
+  if (b) req.bounds = b;   // いま見ている範囲を優先（絞り込みではない）
+  let results;
+  try {
+    ({ results } = await geocoder.geocode(req));
+  } catch (err) {
+    resultsMsg(err && err.code === "ZERO_RESULTS" ? "見つからない" : "検索できない（" + ((err && (err.code || err.message)) || "不明") + "）");
+    return;
+  }
+  if (!results || !results.length) { resultsMsg("見つからない"); return; }   // reject ではなく空で返る場合の保険
+  results = results.slice(0, 5);
+  if (results.length === 1) { showResult(results[0]); return; }
+  const rows = results.map(r => {
+    const d = document.createElement("div");
+    d.textContent = cleanAddr(r.formatted_address);
+    d.onclick = () => showResult(r);
+    return d;
+  });
+  $("results").replaceChildren(...rows);
+};
+$("q").addEventListener("input", () => { if (!$("q").value) $("results").textContent = ""; });
+
+// ---- 番号つき地図（Bing の「共有 → 埋め込み」の窓口。見るだけで、ピンや長押しは使えない） ----
+// 通常の bing.com/maps は X-Frame-Options: DENY で埋め込めない。/maps/embed は埋め込める。
+// 目印を立てる指定（pp / sp）は効かないので、中央に自前の輪を重ねる。開いた地点が地図の中央になる。
+function bingUrl(lat, lng, w, h) {
+  return "https://www.bing.com/maps/embed?h=" + h + "&w=" + w +
+    "&cp=" + lat.toFixed(6) + "~" + lng.toFixed(6) + "&lvl=20&typ=d&sty=r&src=SHELL&FORM=MBEDV8";
+}
+function bingTarget() {
+  if (sel) return { lat: sel.lat, lng: sel.lng, what: "選んだ場所" };
+  if (me) return { lat: me.lat, lng: me.lng, what: "現在地" };
+  const c = map && map.getCenter();
+  return c ? { lat: c.lat(), lng: c.lng(), what: "地図の中心" } : null;
+}
+let bingCur = null, bingResize = null;
+function loadBing(t) {
+  bingCur = t;
+  $("bingNote").textContent = "中央のオレンジの輪が" + t.what + "。地図を動かすと輪は外れる。ネットがつながらないと出ない。";
+  const r = $("bingBox").getBoundingClientRect();   // 注記の高さが決まってから測る。埋め込みは大きさを URL で渡す（はみ出すと著作権表記が切れる）
+  $("bingFrame").src = bingUrl(t.lat, t.lng, Math.max(200, Math.round(r.width)), Math.max(200, Math.round(r.height)));
+}
+$("bingBtn").onclick = () => {
+  const t = bingTarget();
+  if (!t) { $("sub").textContent = "位置がまだ取れていない"; return; }
+  $("bingDlg").showModal();
+  loadBing(t);
+};
+$("bingHere").onclick = () => {
+  if (!me) { $("bingNote").textContent = "現在地がまだ取れていない"; return; }
+  loadBing({ lat: me.lat, lng: me.lng, what: "現在地" });
+};
+$("bingClose").onclick = () => $("bingDlg").close();
+// 画面を回すと枠の大きさが変わるので、開いたままなら同じ地点で測り直して読み込み直す（大きさは URL で固定されるため）
+window.addEventListener("resize", () => {
+  if (!$("bingDlg").open || !bingCur) return;
+  clearTimeout(bingResize);
+  bingResize = setTimeout(() => loadBing(bingCur), 300);
+});
+$("bingDlg").addEventListener("close", () => { $("bingFrame").src = "about:blank"; });   // 閉じたら Bing との通信を止める
 
 // ---- sync (非公開GitHubリポの pins.json と自動で合わせる) ----
 const GH_PATH = "pins.json";
@@ -455,7 +665,7 @@ async function initMap() {
     disableDefaultUI: true, zoomControl: true, clickableIcons: false
   });
   geocoder = new google.maps.Geocoder();
-  map.addListener("click", e => openNewPin(e.latLng.lat(), e.latLng.lng()));
+  setupLongPress();   // 地図の新規ピンは長押しで（タップでは開かない）
   pins = await dbAll();
   renderMarkers();
   navigator.geolocation.watchPosition(onPos, onPosErr,
