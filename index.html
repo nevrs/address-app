@@ -12,8 +12,10 @@
   html, body { margin: 0; height: 100%; font-family: -apple-system, "Hiragino Sans", sans-serif; }
   body { display: flex; flex-direction: column; }
   #top { padding: calc(env(safe-area-inset-top) + 10px) 14px 10px; background: #fff; border-bottom: 1px solid #ddd; }
-  #addr { font-size: 22px; font-weight: 700; line-height: 1.3; word-break: break-all; }
-  #sub { font-size: 13px; color: #666; margin-top: 2px; }
+  #addrRow { display: flex; align-items: baseline; gap: 6px; }
+  #addr { min-width: 0; font-size: 22px; font-weight: 700; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* 1 行に固定（折り返すと地図の高さが変わる） */
+  #addrNear { flex: none; font-size: 16px; font-weight: 700; color: #8a5300; white-space: nowrap; }   /* 「付近」は住所が長くても切れないように別にする */
+  #sub { font-size: 13px; line-height: 18px; min-height: 18px; color: #666; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* 空でも 1 行ぶん確保（GPS が取れた瞬間に高さが変わらないように） */
   #map { flex: 1; min-height: 200px; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
   #searchForm { display: flex; gap: 8px; margin-top: 8px; }
   #q { flex: 1; min-width: 0; font-size: 17px; padding: 9px; border: 1px solid #bbb; border-radius: 8px; }
@@ -49,7 +51,7 @@
 </head>
 <body>
 <div id="top">
-  <div id="addr">位置を取得中</div>
+  <div id="addrRow"><div id="addr">位置を取得中</div><div id="addrNear"></div></div>
   <div id="sub"></div>
   <form id="searchForm">
     <input id="q" type="search" placeholder="住所を検索" enterkeyhint="search" autocomplete="off" autocapitalize="off">
@@ -94,6 +96,9 @@
     <button id="zenSave" class="primary">保存</button>
   </div>
   <div id="zenMsg" style="font-size:13px;color:#555;margin-top:8px"></div>
+  <label>自分の区（この区の中では区名を出さない。この端末内だけに保存）</label>
+  <input id="homeArea" type="text" autocapitalize="off" autocorrect="off" autocomplete="off" placeholder="○○区（空なら、どこでも区名を出す）">
+  <div id="homeMsg" style="font-size:13px;color:#555;margin-top:4px"></div>
   <label>手動バックアップ</label>
   <div class="row" style="margin-top:0">
     <button id="exportBtn">書き出し</button>
@@ -113,7 +118,7 @@
 <dialog id="pinDlg">
   <div id="cand">住所候補を取得中</div>
   <label>正しい住所</label>
-  <input id="fAddr" type="text" placeholder="未入力なら候補のまま">
+  <input id="fAddr" type="text" placeholder="直した住所（空なら住所は残らない）">
   <label>状態</label>
   <select id="fStatus">
     <option value="表記違い">表記違い</option>
@@ -138,7 +143,7 @@ let me = null;              // {lat, lng, acc}
 let lastGeocodeAt = 0, lastGeocodePos = null;
 let pins = [];              // saved corrections
 let markers = new Map();
-let editing = null;         // {id?, lat, lng, candidate}
+let editing = null;         // {id?, lat, lng}
 
 // ---- IndexedDB (iPhone内だけ) ----
 const dbp = new Promise((res, rej) => {
@@ -179,6 +184,59 @@ function dist(a, b) {
 function cleanAddr(s) {
   return (s || "").replace(/^日本、?\s*/, "").replace(/〒\d{3}-\d{4}\s*/, "");
 }
+// 見出し用: 区（区がなければ市町村）より後ろの、町名と番地だけにする。全住所は長く、折り返して画面のレイアウトが崩れる
+// 例: 東京都新宿区西新宿2丁目8-1 → 新宿区 西新宿2丁目8-1（自分の区が新宿区なら 西新宿2丁目8-1）/ ○○市大字△△123 → ○○市 △△123
+// 自分の区は設定の窓で入れる（この端末の localStorage の homeArea。コードには書かない）。その区の中では区名を出さず、ほかの区・市では前に付ける
+// 番地: 札幌の「北1条西」・漢数字の丁目 + 数字。数字の間の区切りは「-」のほか、マイナス・長音など（−‐‑‒–—―ー）や「の」も許し、
+// そのうち「-」以外のハイフン類は「-」にそろえる（「の」「〜」はそのまま）。数字のあとの 丁目・番・地・号・割・条・通・甲乙丙・イロハ は番地に含める。
+// Google の住所は U+2212 などを使うことがあり、「-」だけを見ると枝番が切れて番地を取り違えるため
+const NUM_RE = /(?=[一二三四五六七八九十〇\d東西南北])(?:[東西南北]\d+条[東西南北]?)?(?:[一二三四五六七八九十〇]+丁目)?(?:\d(?:[\d丁目番地号割条通甲乙丙イロハ]|[\-−‐‑‒–—―ーの〜～~](?=\d))*)?/g;
+const DASH_RE = /[−‐‑‒–—―ー]/g;
+// 区・市町村の名前は Google の住所の構造から取る（文字列から推測すると「府中市」「宇都宮市」「郡山市」「都島区」などが別の名前になる）
+function areaFromComponents(comps) {
+  const named = types => (comps || [])
+    .filter(c => (c.types || []).some(t => types.includes(t)))
+    .map(c => (c.long_name || "").normalize("NFKC"));
+  // 区: 政令市の区は sublocality_level_1、東京 23 区は locality に入る
+  const ward = named(["sublocality_level_1", "locality", "administrative_area_level_2", "administrative_area_level_3"]).find(n => /区$/.test(n));
+  if (ward) return ward;
+  // 市町村: locality を先に見る。政令市でない市では sublocality_level_1 が町名になることがあり、それを市名と取り違えない
+  return named(["locality"]).find(n => /[市町村]$/.test(n))
+    || named(["administrative_area_level_2", "administrative_area_level_3"]).find(n => /[市町村]$/.test(n)) || "";
+}
+const DESIGNATED_CITY = /^(?:札幌|仙台|さいたま|千葉|横浜|川崎|相模原|新潟|静岡|浜松|名古屋|京都|大阪|堺|神戸|岡山|広島|北九州|福岡|熊本)市/;
+// 構造が取れないとき（構造の欄が無い・使えないとき）の予備。都道府県 → 政令指定都市の区 → 東京 23 区 → 郡の町村 → 市 の順に見る
+// 名前の途中にも「市」「郡」がある市（四日市市・野々市市・廿日市市・大和郡山市）は表で補う。構造の名前が文字列に見つからないときは、予備に落ちず全住所をそのまま返す（shortAddress）
+function areaFromText(s) {
+  const rest = s.replace(/^(?:北海道|東京都|京都府|大阪府|[^\d都道府県]{2,3}?県)/, "");
+  const twin = rest.match(/^(?:四日市|野々市|廿日市|大和郡山)市/);
+  if (twin) return twin[0];
+  const city = rest.match(DESIGNATED_CITY);
+  if (city) { const w = rest.slice(city[0].length).match(/^[^\d区]{1,5}?区/); return w ? w[0] : city[0]; }
+  const ku = rest.match(/^[^\d市町村区郡]{1,4}?区/);
+  if (ku) return ku[0];
+  const gun = rest.match(/^[^\d郡]{1,5}?郡/);
+  const m = gun ? rest.slice(gun[0].length).match(/^[^\d]{1,6}?[町村]/) : rest.match(/^[^\d]{1,7}?市/);
+  return m ? m[0] : "";
+}
+function shortAddress(a, comps) {
+  const full = (a || "").normalize("NFKC").trim();   // 全角の数字・ハイフンを半角にそろえる
+  const area = areaFromComponents(comps) || areaFromText(full.replace(/\s+/g, ""));
+  const at = area ? full.indexOf(area) : -1;
+  if (at < 0) return full;   // 日本の形でなければそのまま（見出しは CSS で 1 行に切る）
+  const after = full.slice(at + area.length).replace(/^\s+/, "");
+  let rest = after.split(/\s/)[0].replace(/^大字/, "");   // 区の後ろ。空白で区切られた最初の語だけ見る（建物名・部屋番号を入れない）
+  for (const m of rest.matchAll(NUM_RE)) {
+    if (m[0]) { rest = rest.slice(0, m.index) + m[0].replace(DASH_RE, "-"); break; }   // 番地の終わりで切る。町名の「ー」は直さない
+  }
+  if (!rest) return area;
+  const home = (localStorage.getItem("homeArea") || "").normalize("NFKC").trim();
+  return home && area === home ? rest : area + " " + rest;
+}
+function setAddr(text, near) {   // 見出しの住所。「付近」は別の欄に出す（長い住所の「…」で隠れないように）
+  $("addr").textContent = text;
+  $("addrNear").textContent = near ? "付近" : "";
+}
 function pickCandidate(results) {
   if (!results || !results.length) return null;
   const order = ["premise", "street_address", "subpremise", "sublocality_level_4", "sublocality_level_3", "sublocality"];
@@ -188,14 +246,17 @@ function pickCandidate(results) {
   }
   return results[0];
 }
-async function reverseGeocode(lat, lng) {
+async function reverseGeocodeFull(lat, lng) {   // {address, comps}。comps は見出しの区・市町村名を構造から取るのに使う
   try {
     const { results } = await geocoder.geocode({ location: { lat, lng }, language: "ja", region: "jp" });
     const hit = pickCandidate(results);
-    return hit ? cleanAddr(hit.formatted_address) : "";
+    return hit ? { address: cleanAddr(hit.formatted_address), comps: hit.address_components || [] } : { address: "", comps: [] };
   } catch (e) {
-    return "";
+    return { address: "", comps: [] };
   }
+}
+async function reverseGeocode(lat, lng) {
+  return (await reverseGeocodeFull(lat, lng)).address;
 }
 
 // ---- current location ----
@@ -217,13 +278,14 @@ function onPos(p) {
   const moved = !lastGeocodePos || dist(me, lastGeocodePos) > 10;
   if (geocoder && moved && now - lastGeocodeAt > 5000) {
     lastGeocodeAt = now; lastGeocodePos = { ...me };
-    reverseGeocode(me.lat, me.lng).then(a => {
-      if (a) $("addr").textContent = me.acc > 25 ? a + " 付近" : a;
+    const accAsked = me.acc;   // 「付近」かどうかは、問い合わせた時点の精度で決める（返事が来るまでに変わりうる）
+    reverseGeocodeFull(me.lat, me.lng).then(r => {
+      if (r.address) setAddr(shortAddress(r.address, r.comps), accAsked > 25);
     });
   }
 }
 function onPosErr(e) {
-  $("addr").textContent = "位置を取得できない";
+  setAddr("位置を取得できない");
   $("sub").textContent = e.message || "";
 }
 
@@ -256,14 +318,16 @@ function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 function displayAddress(pin) {
-  if (pin.address) return pin.address;
-  const fresh = pin.candidate && pin.candidateAt &&
-    Date.now() - Date.parse(pin.candidateAt) < 30 * 24 * 60 * 60 * 1000;
-  return fresh ? pin.candidate : pin.status;
+  return pin.address || pin.status;   // 自分が直した住所だけ。Google の答えは保存しないので、ここには使わない
+}
+// 以前の版が保存していた Google の答え（candidate / candidateAt）を取り除く。変更がなければ同じ物を返す
+function stripGoogle(p) {
+  if (!p || (!("candidate" in p) && !("candidateAt" in p))) return p;
+  const { candidate, candidateAt, ...rest } = p;
+  return rest;
 }
 async function openPin(pin) {
-  editing = { id: pin.id, lat: pin.lat, lng: pin.lng,
-    candidate: pin.candidate || "", candidateAt: pin.candidateAt || null };
+  editing = { id: pin.id, lat: pin.lat, lng: pin.lng };
   $("fAddr").value = pin.address || "";
   $("fStatus").value = pin.status || "表記違い";
   $("fMemo").value = pin.memo || "";
@@ -273,11 +337,10 @@ async function openPin(pin) {
   const target = editing;
   const a = await reverseGeocode(pin.lat, pin.lng);
   if (editing !== target) return;
-  if (a) { editing.candidate = a; editing.candidateAt = new Date().toISOString(); }
-  $("cand").textContent = a ? "候補: " + a : "候補なし";
+  $("cand").textContent = a ? "候補: " + a : "候補なし";   // 画面に出すだけ。保存しない
 }
 async function openNewPin(lat, lng, known) {   // known: 選択時に取得済みの住所（あれば再取得しない）
-  editing = { id: null, lat, lng, candidate: known || "", candidateAt: known ? new Date().toISOString() : null };
+  editing = { id: null, lat, lng };
   $("fAddr").value = ""; $("fStatus").value = "表記違い"; $("fMemo").value = "";
   $("pinDelete").style.display = "none";
   $("cand").textContent = known ? "候補: " + known : "住所候補を取得中";
@@ -286,8 +349,7 @@ async function openNewPin(lat, lng, known) {   // known: 選択時に取得済�
   const target = editing;
   const a = await reverseGeocode(lat, lng);
   if (editing !== target) return;
-  if (a) { editing.candidate = a; editing.candidateAt = new Date().toISOString(); }
-  $("cand").textContent = a ? "候補: " + a : "候補なし";
+  $("cand").textContent = a ? "候補: " + a : "候補なし";   // 画面に出すだけ。保存しない
 }
 $("pinCancel").onclick = () => $("pinDlg").close();
 $("pinSave").onclick = async () => {
@@ -295,8 +357,6 @@ $("pinSave").onclick = async () => {
     id: editing.id || (Date.now().toString(36) + Math.random().toString(36).slice(2, 7)),
     lat: editing.lat, lng: editing.lng,
     address: $("fAddr").value.trim(),
-    candidate: editing.candidate || "",
-    candidateAt: editing.candidateAt || null,
     status: $("fStatus").value,
     memo: $("fMemo").value.trim(),
     updatedAt: new Date().toISOString()
@@ -481,6 +541,16 @@ $("zenClear").onclick = () => {
   localStorage.removeItem("zenUrl");
   $("zenMsg").textContent = "消した";
 };
+// 自分の区: 見出しの住所で、この区の中では区名を出さない。コードには書かず、この端末だけに置く（公開リポに地域名を出さないため）
+$("homeArea").addEventListener("change", () => {
+  const raw = $("homeArea").value.normalize("NFKC").replace(/\s+/g, "");
+  if (!raw) { localStorage.removeItem("homeArea"); $("homeMsg").textContent = "解除した（どこでも区名を出す）"; return; }
+  // 「東京都新宿区」「○○市△△区」のように入れても、見出しと比べる名前（区・市町村）にそろえる
+  const v = areaFromText(raw) || raw;
+  if (!/[区市町村]$/.test(v)) { $("homeMsg").textContent = "「区」「市」「町」「村」で終わる名前を入れてほしい（例: ○○区）"; return; }
+  localStorage.setItem("homeArea", v);
+  $("homeMsg").textContent = "保存した: " + v + "（次に住所が更新されたときから効く）";
+});
 
 // ---- sync (非公開GitHubリポの pins.json と自動で合わせる) ----
 const GH_PATH = "pins.json";
@@ -565,7 +635,9 @@ async function syncOnce(cfg) {
       throw new Error(ghError(res));
     }
     const local = await dbAllRaw();
-    const merged = mergePins(local, remote.filter(validPin))
+    // Google の答えは保存しない。以前の版が保存した分は、端末・リモートのどちらからも取り除いて合わせる
+    // （取り除いた写しは別の物になるので、下の比較で端末に書き戻され、リモートにも書き直される）
+    const merged = mergePins(local.map(stripGoogle), remote.filter(validPin).map(stripGoogle))
       .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     const lm = new Map(local.map(p => [p.id, p]));
     let changed = false;
@@ -604,10 +676,12 @@ async function sync() {
     if (syncAgain) { syncAgain = false; sync(); }
   }
 }
-function openSyncDlg() {   // 設定の窓（同期・ゼンリンのURL・手動バックアップ）
+function openSyncDlg() {   // 設定の窓（同期・ゼンリンのURL・自分の区・手動バックアップ）
   $("ghRepo").value = localStorage.getItem("ghRepo") || "nevrs/address-app-data";
   $("ghToken").value = "";
   $("zenUrl").value = "";   // 保存済みの URL は画面に出さない
+  $("homeArea").value = localStorage.getItem("homeArea") || "";
+  $("homeMsg").textContent = "";
   $("zenMsg").textContent = localStorage.getItem("zenUrl") ? "保存済み（変えるときだけ入れ直す）" : "未設定";
   if (!$("syncDlg").open) $("syncDlg").showModal();
 }
@@ -635,7 +709,7 @@ window.addEventListener("online", () => sync());
 
 // ---- export / import ----
 $("exportBtn").onclick = async () => {
-  const data = JSON.stringify(await dbAll(), null, 2);
+  const data = JSON.stringify((await dbAll()).map(stripGoogle), null, 2);
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([data], { type: "application/json" }));
   a.download = "address-pins.json";
@@ -651,7 +725,7 @@ $("importFile").onchange = async e => {
   try { list = JSON.parse(await f.text()); } catch (err) { list = null; }
   if (!Array.isArray(list)) { $("bkMsg").textContent = "読み込めない（ピンの一覧ではない）"; return; }
   const { put, skipped } = importPlan(await dbAllRaw(), list);
-  for (const pin of put) await dbPut(pin);
+  for (const pin of put) await dbPut(stripGoogle(pin));   // 古い書き出しに Google の答えが入っていても取り込まない
   pins = await dbAll();
   if (map) renderMarkers(); else renderNearby();
   $("bkMsg").textContent = put.length + "件を取り込んだ。" + skipped.length +
@@ -680,11 +754,11 @@ function loadGoogle(key) {
   const s = document.createElement("script");
   s.src = "https://maps.googleapis.com/maps/api/js?key=" + encodeURIComponent(key) + "&language=ja&region=JP&callback=initMap";
   s.async = true;
-  s.onerror = () => { $("addr").textContent = "地図を読み込めない"; showKeyDlg(); };
+  s.onerror = () => { setAddr("地図を読み込めない"); showKeyDlg(); };
   document.head.appendChild(s);
 }
 window.initMap = initMap;
-window.gm_authFailure = () => { $("addr").textContent = "APIキーを確認してほしい"; showKeyDlg(); };
+window.gm_authFailure = () => { setAddr("APIキーを確認してほしい"); showKeyDlg(); };
 $("keySave").onclick = () => {
   const k = $("keyInput").value.trim();
   if (!k) return;
@@ -698,7 +772,16 @@ if (savedKey) {
   showKeyDlg();
 }
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
-sync();
+// 以前の版が端末に保存した Google の答えを取り除いてから、同期する（同期の設定がなくても取り除く）
+async function cleanStoredAnswers() {   // 読む・書くを 1 つの取引にする（途中で入った新しい編集を、古い写しで上書きしないため）
+  const db = await dbp;
+  return new Promise((res, rej) => {
+    const tx = db.transaction("pins", "readwrite"), st = tx.objectStore("pins");
+    st.getAll().onsuccess = e => { for (const p of e.target.result) { const q = stripGoogle(p); if (q !== p) st.put(q); } };
+    tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error);
+  });
+}
+cleanStoredAnswers().catch(() => {}).then(sync);
 </script>
 </body>
 </html>
