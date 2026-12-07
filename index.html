@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<title>住所確認</title>
+<link rel="manifest" href="manifest.webmanifest">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font-family: -apple-system, "Hiragino Sans", sans-serif; }
+  body { display: flex; flex-direction: column; }
+  #top { padding: calc(env(safe-area-inset-top) + 10px) 14px 10px; background: #fff; border-bottom: 1px solid #ddd; }
+  #addr { font-size: 22px; font-weight: 700; line-height: 1.3; word-break: break-all; }
+  #sub { font-size: 13px; color: #666; margin-top: 2px; }
+  #map { flex: 1; min-height: 200px; }
+  #bar { display: flex; gap: 8px; padding: 10px 14px calc(env(safe-area-inset-bottom) + 10px); background: #fff; border-top: 1px solid #ddd; }
+  button { font-size: 16px; padding: 10px 14px; border: 1px solid #bbb; border-radius: 10px; background: #f7f7f7; }
+  button.primary { background: #1a73e8; color: #fff; border-color: #1a73e8; }
+  #nearby { max-height: 22vh; overflow-y: auto; background: #fff; }
+  #nearby div { padding: 10px 14px; border-top: 1px solid #eee; font-size: 15px; }
+  #nearby .d { color: #666; font-size: 13px; }
+  dialog { border: none; border-radius: 14px; width: min(92vw, 420px); padding: 18px; }
+  dialog::backdrop { background: rgba(0,0,0,.35); }
+  dialog label { display: block; font-size: 13px; color: #555; margin: 12px 0 4px; }
+  dialog input, dialog textarea, dialog select { width: 100%; font-size: 17px; padding: 9px; border: 1px solid #bbb; border-radius: 8px; }
+  dialog .row { display: flex; gap: 8px; margin-top: 16px; }
+  dialog .row button { flex: 1; }
+  #cand { font-size: 15px; background: #f2f6fd; border-radius: 8px; padding: 9px; word-break: break-all; }
+  .danger { color: #b3261e; }
+</style>
+</head>
+<body>
+<div id="top">
+  <div id="addr">位置を取得中</div>
+  <div id="sub"></div>
+</div>
+<div id="map"></div>
+<div id="nearby"></div>
+<div id="bar">
+  <button id="locate" class="primary">現在地</button>
+  <button id="exportBtn">書き出し</button>
+  <button id="importBtn">読み込み</button>
+  <input type="file" id="importFile" accept="application/json" hidden>
+</div>
+
+<dialog id="keyDlg">
+  <div style="font-size:17px;font-weight:700">APIキー</div>
+  <label>Google Maps APIキー（この端末内だけに保存）</label>
+  <input id="keyInput" type="password" autocomplete="off">
+  <div class="row"><button id="keySave" class="primary">保存して開始</button></div>
+</dialog>
+
+<dialog id="pinDlg">
+  <div id="cand">住所候補を取得中</div>
+  <label>正しい住所</label>
+  <input id="fAddr" type="text" placeholder="未入力なら候補のまま">
+  <label>状態</label>
+  <select id="fStatus">
+    <option value="表記違い">表記違い</option>
+    <option value="住所なし">住所なし</option>
+    <option value="確認済み">確認済み</option>
+    <option value="その他">その他</option>
+  </select>
+  <label>メモ</label>
+  <textarea id="fMemo" rows="3"></textarea>
+  <div class="row">
+    <button id="pinDelete" class="danger">削除</button>
+    <button id="pinCancel">やめる</button>
+    <button id="pinSave" class="primary">保存</button>
+  </div>
+</dialog>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+let map, geocoder, meMarker, meCircle, tapMarker;
+let me = null;              // {lat, lng, acc}
+let lastGeocodeAt = 0, lastGeocodePos = null;
+let pins = [];              // saved corrections
+let markers = new Map();
+let editing = null;         // {id?, lat, lng, candidate}
+
+// ---- IndexedDB (iPhone内だけ) ----
+const dbp = new Promise((res, rej) => {
+  const r = indexedDB.open("address-app", 1);
+  r.onupgradeneeded = () => r.result.createObjectStore("pins", { keyPath: "id" });
+  r.onsuccess = () => res(r.result);
+  r.onerror = () => rej(r.error);
+});
+async function dbAll() {
+  const db = await dbp;
+  return new Promise((res, rej) => {
+    const q = db.transaction("pins").objectStore("pins").getAll();
+    q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error);
+  });
+}
+async function dbPut(pin) {
+  const db = await dbp;
+  return new Promise((res, rej) => {
+    const q = db.transaction("pins", "readwrite").objectStore("pins").put(pin);
+    q.onsuccess = () => res(); q.onerror = () => rej(q.error);
+  });
+}
+async function dbDel(id) {
+  const db = await dbp;
+  return new Promise((res, rej) => {
+    const q = db.transaction("pins", "readwrite").objectStore("pins").delete(id);
+    q.onsuccess = () => res(); q.onerror = () => rej(q.error);
+  });
+}
+
+// ---- helpers ----
+function dist(a, b) {
+  const R = 6371000, rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad, dLng = (b.lng - a.lng) * rad;
+  const s = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(s));
+}
+function cleanAddr(s) {
+  return (s || "").replace(/^日本、?\s*/, "").replace(/〒\d{3}-\d{4}\s*/, "");
+}
+function pickCandidate(results) {
+  if (!results || !results.length) return null;
+  const order = ["premise", "street_address", "subpremise", "sublocality_level_4", "sublocality_level_3", "sublocality"];
+  for (const t of order) {
+    const hit = results.find(r => r.types.includes(t));
+    if (hit) return hit;
+  }
+  return results[0];
+}
+async function reverseGeocode(lat, lng) {
+  try {
+    const { results } = await geocoder.geocode({ location: { lat, lng }, language: "ja", region: "jp" });
+    const hit = pickCandidate(results);
+    return hit ? cleanAddr(hit.formatted_address) : "";
+  } catch (e) {
+    return "";
+  }
+}
+
+// ---- current location ----
+function onPos(p) {
+  me = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy };
+  if (map) {
+    if (!meMarker) {
+      meMarker = new google.maps.Marker({ map, position: me, title: "現在地",
+        icon: { path: google.maps.SymbolPath.CIRCLE, scale: 8, fillColor: "#1a73e8", fillOpacity: 1, strokeColor: "#fff", strokeWeight: 2 } });
+      meCircle = new google.maps.Circle({ map, center: me, radius: me.acc, fillColor: "#1a73e8", fillOpacity: .12, strokeWeight: 0 });
+      map.setCenter(me); map.setZoom(18);
+    } else {
+      meMarker.setPosition(me); meCircle.setCenter(me); meCircle.setRadius(me.acc);
+    }
+  }
+  $("sub").textContent = "GPS精度 ±" + Math.round(me.acc) + "m";
+  renderNearby();
+  const now = Date.now();
+  const moved = !lastGeocodePos || dist(me, lastGeocodePos) > 10;
+  if (geocoder && moved && now - lastGeocodeAt > 5000) {
+    lastGeocodeAt = now; lastGeocodePos = { ...me };
+    reverseGeocode(me.lat, me.lng).then(a => {
+      if (a) $("addr").textContent = me.acc > 25 ? a + " 付近" : a;
+    });
+  }
+}
+function onPosErr(e) {
+  $("addr").textContent = "位置を取得できない";
+  $("sub").textContent = e.message || "";
+}
+
+// ---- pins ----
+function renderMarkers() {
+  for (const m of markers.values()) m.setMap(null);
+  markers.clear();
+  for (const pin of pins) {
+    const m = new google.maps.Marker({ map, position: pin, title: displayAddress(pin) });
+    m.addListener("click", () => openPin(pin));
+    markers.set(pin.id, m);
+  }
+  renderNearby();
+}
+function renderNearby() {
+  const box = $("nearby");
+  if (!me) { box.innerHTML = ""; return; }
+  const near = pins.map(p => ({ p, d: dist(me, p) })).filter(x => x.d <= 200).sort((a, b) => a.d - b.d);
+  box.innerHTML = near.map(x =>
+    `<div data-id="${escapeHtml(x.p.id)}">${escapeHtml(displayAddress(x.p))} <span class="d">${Math.round(x.d)}m ${escapeHtml(x.p.memo || "")}</span></div>`
+  ).join("");
+  for (const el of box.children) {
+    el.onclick = () => {
+      const pin = pins.find(p => String(p.id) === el.dataset.id);
+      if (pin) { map.setCenter(pin); openPin(pin); }
+    };
+  }
+}
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+function displayAddress(pin) {
+  if (pin.address) return pin.address;
+  const fresh = pin.candidate && pin.candidateAt &&
+    Date.now() - Date.parse(pin.candidateAt) < 30 * 24 * 60 * 60 * 1000;
+  return fresh ? pin.candidate : pin.status;
+}
+async function openPin(pin) {
+  editing = { id: pin.id, lat: pin.lat, lng: pin.lng,
+    candidate: pin.candidate || "", candidateAt: pin.candidateAt || null };
+  $("fAddr").value = pin.address || "";
+  $("fStatus").value = pin.status || "表記違い";
+  $("fMemo").value = pin.memo || "";
+  $("pinDelete").style.display = "";
+  $("cand").textContent = "住所候補を取得中";
+  $("pinDlg").showModal();
+  const target = editing;
+  const a = await reverseGeocode(pin.lat, pin.lng);
+  if (editing !== target) return;
+  if (a) { editing.candidate = a; editing.candidateAt = new Date().toISOString(); }
+  $("cand").textContent = a ? "候補: " + a : "候補なし";
+}
+async function openNewPin(lat, lng) {
+  editing = { id: null, lat, lng, candidate: "", candidateAt: null };
+  $("fAddr").value = ""; $("fStatus").value = "表記違い"; $("fMemo").value = "";
+  $("pinDelete").style.display = "none";
+  $("cand").textContent = "住所候補を取得中";
+  $("pinDlg").showModal();
+  const target = editing;
+  const a = await reverseGeocode(lat, lng);
+  if (editing !== target) return;
+  if (a) { editing.candidate = a; editing.candidateAt = new Date().toISOString(); }
+  $("cand").textContent = a ? "候補: " + a : "候補なし";
+}
+$("pinCancel").onclick = () => $("pinDlg").close();
+$("pinSave").onclick = async () => {
+  const pin = {
+    id: editing.id || (Date.now().toString(36) + Math.random().toString(36).slice(2, 7)),
+    lat: editing.lat, lng: editing.lng,
+    address: $("fAddr").value.trim(),
+    candidate: editing.candidate || "",
+    candidateAt: editing.candidateAt || null,
+    status: $("fStatus").value,
+    memo: $("fMemo").value.trim(),
+    updatedAt: new Date().toISOString()
+  };
+  await dbPut(pin);
+  pins = await dbAll();
+  renderMarkers();
+  $("pinDlg").close();
+};
+$("pinDelete").onclick = async () => {
+  if (editing.id) await dbDel(editing.id);
+  pins = await dbAll();
+  renderMarkers();
+  $("pinDlg").close();
+};
+
+// ---- export / import ----
+$("exportBtn").onclick = async () => {
+  const data = JSON.stringify(await dbAll(), null, 2);
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([data], { type: "application/json" }));
+  a.download = "address-pins.json";
+  a.click();
+  URL.revokeObjectURL(a.href);
+};
+$("importBtn").onclick = () => $("importFile").click();
+$("importFile").onchange = async e => {
+  const f = e.target.files[0];
+  if (!f) return;
+  const list = JSON.parse(await f.text());
+  for (const pin of list) await dbPut(pin);
+  pins = await dbAll();
+  renderMarkers();
+};
+$("locate").onclick = () => { if (me && map) { map.setCenter(me); map.setZoom(18); } };
+
+// ---- boot ----
+async function initMap() {
+  map = new google.maps.Map($("map"), {
+    center: { lat: 35.68, lng: 139.69 }, zoom: 16,
+    disableDefaultUI: true, zoomControl: true, clickableIcons: false
+  });
+  geocoder = new google.maps.Geocoder();
+  map.addListener("click", e => openNewPin(e.latLng.lat(), e.latLng.lng()));
+  pins = await dbAll();
+  renderMarkers();
+  navigator.geolocation.watchPosition(onPos, onPosErr,
+    { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 });
+}
+function showKeyDlg() {
+  if (!$("keyDlg").open) $("keyDlg").showModal();
+}
+function loadGoogle(key) {
+  const s = document.createElement("script");
+  s.src = "https://maps.googleapis.com/maps/api/js?key=" + encodeURIComponent(key) + "&language=ja&region=JP&callback=initMap";
+  s.async = true;
+  s.onerror = () => { $("addr").textContent = "地図を読み込めない"; showKeyDlg(); };
+  document.head.appendChild(s);
+}
+window.initMap = initMap;
+window.gm_authFailure = () => { $("addr").textContent = "APIキーを確認してほしい"; showKeyDlg(); };
+$("keySave").onclick = () => {
+  const k = $("keyInput").value.trim();
+  if (!k) return;
+  localStorage.setItem("gmapsKey", k);
+  location.reload();
+};
+const savedKey = localStorage.getItem("gmapsKey");
+if (savedKey) {
+  loadGoogle(savedKey);
+} else {
+  showKeyDlg();
+}
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+</script>
+</body>
+</html>
