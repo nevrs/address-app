@@ -40,10 +40,29 @@
 <div id="nearby"></div>
 <div id="bar">
   <button id="locate" class="primary">現在地</button>
-  <button id="exportBtn">書き出し</button>
-  <button id="importBtn">読み込み</button>
-  <input type="file" id="importFile" accept="application/json" hidden>
+  <button id="syncBtn">同期</button>
 </div>
+
+<dialog id="syncDlg">
+  <div style="font-size:17px;font-weight:700">同期（GitHub）</div>
+  <div id="syncMsg" style="font-size:14px;color:#555;margin-top:8px;word-break:break-all">未設定</div>
+  <label>データ用リポ（所有者/名前）</label>
+  <input id="ghRepo" type="text" autocapitalize="off" autocorrect="off" autocomplete="off" placeholder="nevrs/address-app-data">
+  <label>トークン（この端末内だけに保存）</label>
+  <input id="ghToken" type="password" autocomplete="off" placeholder="保存済みなら空欄のまま">
+  <div class="row">
+    <button id="syncClear" class="danger">解除</button>
+    <button id="syncClose">閉じる</button>
+    <button id="syncSave" class="primary">保存して同期</button>
+  </div>
+  <label>手動バックアップ</label>
+  <div class="row" style="margin-top:0">
+    <button id="exportBtn">書き出し</button>
+    <button id="importBtn">読み込み</button>
+  </div>
+  <div id="bkMsg" style="font-size:13px;color:#555;margin-top:8px"></div>
+  <input type="file" id="importFile" accept="application/json" hidden>
+</dialog>
 
 <dialog id="keyDlg">
   <div style="font-size:17px;font-weight:700">APIキー</div>
@@ -89,12 +108,15 @@ const dbp = new Promise((res, rej) => {
   r.onsuccess = () => res(r.result);
   r.onerror = () => rej(r.error);
 });
-async function dbAll() {
+async function dbAllRaw() {   // 削除の印（deleted:true）も含む。同期用
   const db = await dbp;
   return new Promise((res, rej) => {
     const q = db.transaction("pins").objectStore("pins").getAll();
     q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error);
   });
+}
+async function dbAll() {
+  return (await dbAllRaw()).filter(p => !p.deleted);
 }
 async function dbPut(pin) {
   const db = await dbp;
@@ -103,12 +125,9 @@ async function dbPut(pin) {
     q.onsuccess = () => res(); q.onerror = () => rej(q.error);
   });
 }
+// 実際には消さず、削除の印に置き換える（同期で他の端末へ削除を伝えるため。住所やメモはここで消える）
 async function dbDel(id) {
-  const db = await dbp;
-  return new Promise((res, rej) => {
-    const q = db.transaction("pins", "readwrite").objectStore("pins").delete(id);
-    q.onsuccess = () => res(); q.onerror = () => rej(q.error);
-  });
+  await dbPut({ id, deleted: true, updatedAt: new Date().toISOString() });
 }
 
 // ---- helpers ----
@@ -190,7 +209,7 @@ function renderNearby() {
   for (const el of box.children) {
     el.onclick = () => {
       const pin = pins.find(p => String(p.id) === el.dataset.id);
-      if (pin) { map.setCenter(pin); openPin(pin); }
+      if (pin) { if (map) map.setCenter(pin); openPin(pin); }
     };
   }
 }
@@ -246,13 +265,161 @@ $("pinSave").onclick = async () => {
   pins = await dbAll();
   renderMarkers();
   $("pinDlg").close();
+  sync();
 };
 $("pinDelete").onclick = async () => {
   if (editing.id) await dbDel(editing.id);
   pins = await dbAll();
   renderMarkers();
   $("pinDlg").close();
+  sync();
 };
+
+// ---- sync (非公開GitHubリポの pins.json と自動で合わせる) ----
+const GH_PATH = "pins.json";
+const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+let syncing = false, syncAgain = false, lastSyncAt = 0;
+function ghCfg() {
+  const t = localStorage.getItem("ghToken"), r = localStorage.getItem("ghRepo");
+  return t && r && REPO_RE.test(r) ? { t, r } : null;
+}
+function setSync(label, msg) {
+  $("syncBtn").textContent = label;
+  $("syncMsg").textContent = msg;
+}
+function b64ToText(b64) {
+  const bin = atob(b64.replace(/\s/g, ""));
+  return new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0)));
+}
+function textToB64(s) {
+  let bin = "";
+  for (const b of new TextEncoder().encode(s)) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+function validPin(p) {
+  return p && p.id != null && (p.deleted || (typeof p.lat === "number" && typeof p.lng === "number"));
+}
+const ts = s => Date.parse(s) || 0;   // 文字列のまま比べると +09:00 付きと Z 付きで前後を取り違える
+// 同じ id は updatedAt の新しい方を採る（削除の印も同じ扱い）。同時刻なら先に渡した方（端末側）
+function mergePins(a, b) {
+  const m = new Map();
+  for (const p of [...a, ...b]) {
+    const q = m.get(p.id);
+    if (!q || ts(p.updatedAt) > ts(q.updatedAt)) m.set(p.id, p);
+  }
+  return [...m.values()];
+}
+// 読み込み: 端末に無いもの・端末より新しいものだけ取り込む。
+// 古いバックアップで新しい編集や削除を上書きしない（同期で全端末に広がるため）
+function importPlan(local, list) {
+  const lm = new Map(local.map(p => [p.id, p]));
+  const put = [], skipped = [];
+  for (const p of list) {
+    const usable = validPin(p) && !p.deleted;
+    const q = usable ? lm.get(p.id) : null;
+    if (usable && (!q || ts(p.updatedAt) > ts(q.updatedAt))) put.push(p);
+    else skipped.push(p);
+  }
+  return { put, skipped };
+}
+class NetError extends Error {}
+function ghReq(cfg, method, body) {
+  const headers = {
+    Authorization: "Bearer " + cfg.t,
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28"
+  };
+  if (body) headers["Content-Type"] = "application/json";
+  return fetch("https://api.github.com/repos/" + cfg.r + "/contents/" + GH_PATH, {
+    method, headers, cache: "no-store",   // 古い応答を使わない
+    body: body ? JSON.stringify(body) : undefined
+  }).catch(() => { throw new NetError("通信できない。つながったら自動で同期する"); });
+}
+function ghError(res) {
+  if (res.status === 401) return "トークンが無効か期限切れ";
+  if (res.status === 403) return "権限がない、または回数制限（トークンの権限を確認）";
+  if (res.status === 404) return "リポが見つからない、またはトークンにこのリポの権限がない";
+  if (res.status === 429) return "回数制限。しばらくして再試行する";
+  return "HTTP " + res.status;
+}
+async function syncOnce(cfg) {
+  for (let i = 0; i < 3; i++) {
+    const res = await ghReq(cfg, "GET");
+    let remote = [], sha, remoteText = null;
+    if (res.ok) {
+      const j = await res.json();
+      if (j.encoding !== "base64") throw new Error("pins.json を読めない（大きすぎる？）");
+      sha = j.sha;
+      remoteText = b64ToText(j.content);
+      remote = JSON.parse(remoteText);
+      if (!Array.isArray(remote)) throw new Error("pins.json が配列ではない");
+    } else if (res.status !== 404) {
+      throw new Error(ghError(res));
+    }
+    const local = await dbAllRaw();
+    const merged = mergePins(local, remote.filter(validPin))
+      .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const lm = new Map(local.map(p => [p.id, p]));
+    let changed = false;
+    for (const p of merged) {
+      if (lm.get(p.id) !== p) { await dbPut(p); changed = true; }   // リモートの方が新しい分を端末へ
+    }
+    if (changed) {
+      pins = await dbAll();
+      if (map) renderMarkers(); else renderNearby();
+    }
+    const text = JSON.stringify(merged, null, 2) + "\n";
+    if (text === remoteText) return;
+    const put = await ghReq(cfg, "PUT", { message: "Sync pins", content: textToB64(text), ...(sha ? { sha } : {}) });
+    if (put.ok) return;
+    // 読んでから書くまでに誰かが更新した（409）、またはファイルが無いと思って作ろうとしたら既にあった（sha なしの 422）。読み直す
+    if (put.status === 409 || (put.status === 422 && !sha)) continue;
+    throw new Error(ghError(put));
+  }
+  throw new Error("書き込みが競合し続けた。もう一度試してほしい");
+}
+async function sync() {
+  const cfg = ghCfg();
+  if (!cfg) { setSync("同期", "未設定"); return; }
+  if (syncing) { syncAgain = true; return; }
+  syncing = true;
+  setSync("同期中…", "同期中");
+  try {
+    await syncOnce(cfg);
+    lastSyncAt = Date.now();
+    setSync("同期済", "同期済み " + new Date().toTimeString().slice(0, 5));
+  } catch (e) {
+    lastSyncAt = 0;
+    setSync("同期×", "エラー: " + (e.message || String(e)));
+  } finally {
+    syncing = false;
+    if (syncAgain) { syncAgain = false; sync(); }
+  }
+}
+$("syncBtn").onclick = () => {
+  $("ghRepo").value = localStorage.getItem("ghRepo") || "nevrs/address-app-data";
+  $("ghToken").value = "";
+  $("syncDlg").showModal();
+};
+$("syncClose").onclick = () => $("syncDlg").close();
+$("syncSave").onclick = () => {
+  const r = $("ghRepo").value.trim();
+  const t = $("ghToken").value.trim() || localStorage.getItem("ghToken") || "";
+  if (!REPO_RE.test(r)) { $("syncMsg").textContent = "リポは「所有者/名前」の形で入れてほしい"; return; }
+  if (!t) { $("syncMsg").textContent = "トークンを入れてほしい"; return; }
+  localStorage.setItem("ghRepo", r);
+  localStorage.setItem("ghToken", t);
+  $("ghToken").value = "";
+  sync();
+};
+$("syncClear").onclick = () => {
+  localStorage.removeItem("ghToken");
+  setSync("同期", "解除した（端末内のデータはそのまま残る）");
+};
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && Date.now() - lastSyncAt > 30000) sync();
+});
+window.addEventListener("online", () => sync());
 
 // ---- export / import ----
 $("exportBtn").onclick = async () => {
@@ -266,11 +433,18 @@ $("exportBtn").onclick = async () => {
 $("importBtn").onclick = () => $("importFile").click();
 $("importFile").onchange = async e => {
   const f = e.target.files[0];
+  e.target.value = "";   // 同じファイルをもう一度選べるように
   if (!f) return;
-  const list = JSON.parse(await f.text());
-  for (const pin of list) await dbPut(pin);
+  let list;
+  try { list = JSON.parse(await f.text()); } catch (err) { list = null; }
+  if (!Array.isArray(list)) { $("bkMsg").textContent = "読み込めない（ピンの一覧ではない）"; return; }
+  const { put, skipped } = importPlan(await dbAllRaw(), list);
+  for (const pin of put) await dbPut(pin);
   pins = await dbAll();
-  renderMarkers();
+  if (map) renderMarkers(); else renderNearby();
+  $("bkMsg").textContent = put.length + "件を取り込んだ。" + skipped.length +
+    "件は見送り（端末の方が新しい・削除済み・形式が不正のどれか）";
+  sync();
 };
 $("locate").onclick = () => { if (me && map) { map.setCenter(me); map.setZoom(18); } };
 
@@ -312,6 +486,7 @@ if (savedKey) {
   showKeyDlg();
 }
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+sync();
 </script>
 </body>
 </html>
