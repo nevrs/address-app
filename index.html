@@ -27,7 +27,11 @@
   #selNote:empty { display: none; }
   .selrow { display: flex; gap: 8px; margin-top: 8px; }
   .selrow .primary { flex: 1; }
-  #bar { display: flex; gap: 8px; padding: 10px 14px calc(env(safe-area-inset-bottom) + 10px); background: #fff; border-top: 1px solid #ddd; }
+  #bar { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px calc(env(safe-area-inset-bottom) + 10px); background: #fff; border-top: 1px solid #ddd; }
+  #bar button { padding: 10px 9px; font-size: 15px; white-space: nowrap; }   /* 4つ並べても 375px 幅に収める。もっと狭ければ折り返す */
+  #syncBtn.busy { color: #888; }
+  #syncBtn.ok { border-color: #2e7d32; }
+  #syncBtn.err { color: #b3261e; border-color: #b3261e; }
   button { font-size: 16px; padding: 10px 14px; border: 1px solid #bbb; border-radius: 10px; background: #f7f7f7; }
   button.primary { background: #1a73e8; color: #fff; border-color: #1a73e8; }
   #nearby { max-height: 22vh; overflow-y: auto; background: #fff; }
@@ -65,12 +69,14 @@
 <div id="nearby"></div>
 <div id="bar">
   <button id="locate" class="primary">現在地</button>
-  <button id="bingBtn">番号地図 ↗</button>
+  <button id="bingBtn">番号地図↗</button>
+  <button id="zenBtn">ゼンリン↗</button>
   <button id="syncBtn">同期</button>
 </div>
 
 <dialog id="syncDlg">
-  <div style="font-size:17px;font-weight:700">同期（GitHub）</div>
+  <div style="font-size:17px;font-weight:700">設定</div>
+  <label style="margin-top:8px">同期（GitHub）</label>
   <div id="syncMsg" style="font-size:14px;color:#555;margin-top:8px;word-break:break-all">未設定</div>
   <label>データ用リポ（所有者/名前）</label>
   <input id="ghRepo" type="text" autocapitalize="off" autocorrect="off" autocomplete="off" placeholder="nevrs/address-app-data">
@@ -81,6 +87,13 @@
     <button id="syncClose">閉じる</button>
     <button id="syncSave" class="primary">保存して同期</button>
   </div>
+  <label>ゼンリンスマート地図のURL（この端末内だけに保存。同期しない）</label>
+  <input id="zenUrl" type="text" autocapitalize="off" autocorrect="off" autocomplete="off" placeholder="https://app.zip-site.com/…">
+  <div class="row">
+    <button id="zenClear" class="danger">消す</button>
+    <button id="zenSave" class="primary">保存</button>
+  </div>
+  <div id="zenMsg" style="font-size:13px;color:#555;margin-top:8px"></div>
   <label>手動バックアップ</label>
   <div class="row" style="margin-top:0">
     <button id="exportBtn">書き出し</button>
@@ -444,6 +457,31 @@ $("bingBtn").onclick = () => {
   window.open(bingUrl(t.lat, t.lng), "_blank", "noopener,noreferrer");   // ボタンを押したときだけ、その地点の座標が Bing に渡る
 };
 
+// ---- ゼンリンスマート地図（自分の契約の URL を端末に置いて、1回で開く） ----
+// URL の enc= は暗号化された 128 バイト（契約やログインにひもづくとみて秘密扱い）。リポにも pins.json にも置かず、この端末の localStorage だけに保存する。
+// 位置を渡す指定は公開された仕様が見つからないので、開くだけ（開いた先の地図は、ゼンリン側が出す場所のまま）。
+const ZEN_RE = /^https:\/\/([a-z0-9-]+\.)*zip-site\.com\//i;   // 自分で入れた値でも、他のホストや javascript: は開かない
+$("zenBtn").onclick = () => {
+  const u = localStorage.getItem("zenUrl");
+  if (!u || !ZEN_RE.test(u)) {
+    openSyncDlg();   // 開くと「保存済み」と書くので、そのあとで状況に合う文言に上書きする
+    $("zenMsg").textContent = u ? "保存した URL は使えない形。入れ直してほしい" : "最初にゼンリンの URL を保存してほしい";
+    return;
+  }
+  window.open(u, "_blank", "noopener,noreferrer");
+};
+$("zenSave").onclick = () => {
+  const u = $("zenUrl").value.trim();
+  if (!ZEN_RE.test(u)) { $("zenMsg").textContent = "https://（…）zip-site.com/ で始まる URL を入れてほしい"; return; }
+  localStorage.setItem("zenUrl", u);
+  $("zenUrl").value = "";
+  $("zenMsg").textContent = "保存した";
+};
+$("zenClear").onclick = () => {
+  localStorage.removeItem("zenUrl");
+  $("zenMsg").textContent = "消した";
+};
+
 // ---- sync (非公開GitHubリポの pins.json と自動で合わせる) ----
 const GH_PATH = "pins.json";
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -452,8 +490,9 @@ function ghCfg() {
   const t = localStorage.getItem("ghToken"), r = localStorage.getItem("ghRepo");
   return t && r && REPO_RE.test(r) ? { t, r } : null;
 }
-function setSync(label, msg) {
-  $("syncBtn").textContent = label;
+// state: "" | "busy" | "ok" | "err"。ボタンの文字は変えない（幅が変わると下のバーが折り返して地図の高さがガタつくため）。色で示す
+function setSync(state, msg) {
+  $("syncBtn").className = state;
   $("syncMsg").textContent = msg;
 }
 function b64ToText(b64) {
@@ -549,28 +588,32 @@ async function syncOnce(cfg) {
 }
 async function sync() {
   const cfg = ghCfg();
-  if (!cfg) { setSync("同期", "未設定"); return; }
+  if (!cfg) { setSync("", "未設定"); return; }
   if (syncing) { syncAgain = true; return; }
   syncing = true;
-  setSync("同期中…", "同期中");
+  setSync("busy", "同期中");
   try {
     await syncOnce(cfg);
     lastSyncAt = Date.now();
-    setSync("同期済", "同期済み " + new Date().toTimeString().slice(0, 5));
+    setSync("ok", "同期済み " + new Date().toTimeString().slice(0, 5));
   } catch (e) {
     lastSyncAt = 0;
-    setSync("同期×", "エラー: " + (e.message || String(e)));
+    setSync("err", "エラー: " + (e.message || String(e)));
   } finally {
     syncing = false;
     if (syncAgain) { syncAgain = false; sync(); }
   }
 }
-$("syncBtn").onclick = () => {
+function openSyncDlg() {   // 設定の窓（同期・ゼンリンのURL・手動バックアップ）
   $("ghRepo").value = localStorage.getItem("ghRepo") || "nevrs/address-app-data";
   $("ghToken").value = "";
-  $("syncDlg").showModal();
-};
+  $("zenUrl").value = "";   // 保存済みの URL は画面に出さない
+  $("zenMsg").textContent = localStorage.getItem("zenUrl") ? "保存済み（変えるときだけ入れ直す）" : "未設定";
+  if (!$("syncDlg").open) $("syncDlg").showModal();
+}
+$("syncBtn").onclick = openSyncDlg;
 $("syncClose").onclick = () => $("syncDlg").close();
+$("syncDlg").addEventListener("close", () => { $("zenUrl").value = ""; $("ghToken").value = ""; });   // 貼った URL・トークンを画面の中身に残さない
 $("syncSave").onclick = () => {
   const r = $("ghRepo").value.trim();
   const t = $("ghToken").value.trim() || localStorage.getItem("ghToken") || "";
@@ -583,7 +626,7 @@ $("syncSave").onclick = () => {
 };
 $("syncClear").onclick = () => {
   localStorage.removeItem("ghToken");
-  setSync("同期", "解除した（端末内のデータはそのまま残る）");
+  setSync("", "解除した（端末内のデータはそのまま残る）");
 };
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && Date.now() - lastSyncAt > 30000) sync();
