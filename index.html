@@ -27,14 +27,6 @@
   #selNote:empty { display: none; }
   .selrow { display: flex; gap: 8px; margin-top: 8px; }
   .selrow .primary { flex: 1; }
-  #bingDlg { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; padding: 0 0 env(safe-area-inset-bottom); border-radius: 0; }
-  #bingDlg[open] { display: flex; flex-direction: column; }
-  #bingBar { display: flex; gap: 8px; padding: calc(env(safe-area-inset-top) + 8px) 12px 6px; background: #fff; }
-  #bingNote { font-size: 13px; color: #555; padding: 0 12px 6px; background: #fff; }
-  #bingBox { position: relative; flex: 1; min-height: 0; }
-  #bingFrame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
-  #bingDot { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%;
-    border: 3px solid #e8710a; background: rgba(232,113,10,.12); box-shadow: 0 0 0 1.5px #fff; pointer-events: none; }   /* 輪にして番号を隠さない */
   #bar { display: flex; gap: 8px; padding: 10px 14px calc(env(safe-area-inset-bottom) + 10px); background: #fff; border-top: 1px solid #ddd; }
   button { font-size: 16px; padding: 10px 14px; border: 1px solid #bbb; border-radius: 10px; background: #f7f7f7; }
   button.primary { background: #1a73e8; color: #fff; border-color: #1a73e8; }
@@ -73,21 +65,9 @@
 <div id="nearby"></div>
 <div id="bar">
   <button id="locate" class="primary">現在地</button>
-  <button id="bingBtn">番号地図</button>
+  <button id="bingBtn">番号地図 ↗</button>
   <button id="syncBtn">同期</button>
 </div>
-
-<dialog id="bingDlg">
-  <div id="bingBar">
-    <button id="bingClose">閉じる</button>
-    <button id="bingHere">現在地で開き直す</button>
-  </div>
-  <div id="bingNote"></div>
-  <div id="bingBox">
-    <iframe id="bingFrame" title="番号つき地図" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin"></iframe>
-    <div id="bingDot"></div>
-  </div>
-</dialog>
 
 <dialog id="syncDlg">
   <div style="font-size:17px;font-weight:700">同期（GitHub）</div>
@@ -446,44 +426,23 @@ $("searchForm").onsubmit = async e => {
 };
 $("q").addEventListener("input", () => { if (!$("q").value) $("results").textContent = ""; });
 
-// ---- 番号つき地図（Bing の「共有 → 埋め込み」の窓口。見るだけで、ピンや長押しは使えない） ----
-// 通常の bing.com/maps は X-Frame-Options: DENY で埋め込めない。/maps/embed は埋め込める。
-// 目印を立てる指定（pp / sp）は効かないので、中央に自前の輪を重ねる。開いた地点が地図の中央になる。
-function bingUrl(lat, lng, w, h) {
-  return "https://www.bing.com/maps/embed?h=" + h + "&w=" + w +
-    "&cp=" + lat.toFixed(6) + "~" + lng.toFixed(6) + "&lvl=20&typ=d&sty=r&src=SHELL&FORM=MBEDV8";
+// ---- 番号つき地図（Bing 地図を別のタブで開く。建物ごとの番号が出る） ----
+// 埋め込み（/maps/embed）は iPhone の Safari だと Bing 側のエラー（BM is not defined）で真っ白になるため使わない。
+// 目印（sp=point...）を付けると画面の下半分を覆う案内が開いて番号が隠れるので付けない。開いた地点が地図の中央になる。
+function bingUrl(lat, lng) {
+  return "https://www.bing.com/maps?cp=" + lat.toFixed(6) + "%7E" + lng.toFixed(6) + "&lvl=20&style=r&cc=jp";
 }
-function bingTarget() {
-  if (sel) return { lat: sel.lat, lng: sel.lng, what: "選んだ場所" };
-  if (me) return { lat: me.lat, lng: me.lng, what: "現在地" };
+function bingTarget() {   // 選んだ場所 → 現在地 → 地図の中心 の順
+  if (sel) return { lat: sel.lat, lng: sel.lng };
+  if (me) return { lat: me.lat, lng: me.lng };
   const c = map && map.getCenter();
-  return c ? { lat: c.lat(), lng: c.lng(), what: "地図の中心" } : null;
-}
-let bingCur = null, bingResize = null;
-function loadBing(t) {
-  bingCur = t;
-  $("bingNote").textContent = "中央のオレンジの輪が" + t.what + "。地図を動かすと輪は外れる。ネットがつながらないと出ない。";
-  const r = $("bingBox").getBoundingClientRect();   // 注記の高さが決まってから測る。埋め込みは大きさを URL で渡す（はみ出すと著作権表記が切れる）
-  $("bingFrame").src = bingUrl(t.lat, t.lng, Math.max(200, Math.round(r.width)), Math.max(200, Math.round(r.height)));
+  return c ? { lat: c.lat(), lng: c.lng() } : null;
 }
 $("bingBtn").onclick = () => {
   const t = bingTarget();
   if (!t) { $("sub").textContent = "位置がまだ取れていない"; return; }
-  $("bingDlg").showModal();
-  loadBing(t);
+  window.open(bingUrl(t.lat, t.lng), "_blank", "noopener,noreferrer");   // ボタンを押したときだけ、その地点の座標が Bing に渡る
 };
-$("bingHere").onclick = () => {
-  if (!me) { $("bingNote").textContent = "現在地がまだ取れていない"; return; }
-  loadBing({ lat: me.lat, lng: me.lng, what: "現在地" });
-};
-$("bingClose").onclick = () => $("bingDlg").close();
-// 画面を回すと枠の大きさが変わるので、開いたままなら同じ地点で測り直して読み込み直す（大きさは URL で固定されるため）
-window.addEventListener("resize", () => {
-  if (!$("bingDlg").open || !bingCur) return;
-  clearTimeout(bingResize);
-  bingResize = setTimeout(() => loadBing(bingCur), 300);
-});
-$("bingDlg").addEventListener("close", () => { $("bingFrame").src = "about:blank"; });   // 閉じたら Bing との通信を止める
 
 // ---- sync (非公開GitHubリポの pins.json と自動で合わせる) ----
 const GH_PATH = "pins.json";
