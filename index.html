@@ -275,7 +275,7 @@ function onPos(p) {
       meMarker = new google.maps.Marker({ map, position: me, title: "現在地",
         icon: { path: google.maps.SymbolPath.CIRCLE, scale: 8, fillColor: "#1a73e8", fillOpacity: 1, strokeColor: "#fff", strokeWeight: 2 } });
       meCircle = new google.maps.Circle({ map, center: me, radius: me.acc, fillColor: "#1a73e8", fillOpacity: .12, strokeWeight: 0 });
-      map.setCenter(me); map.setZoom(18);
+      viewManual = false; map.setCenter(me); map.setZoom(18);
     } else {
       meMarker.setPosition(me); meCircle.setCenter(me); meCircle.setRadius(me.acc);
     }
@@ -318,7 +318,7 @@ function renderNearby() {
   for (const el of box.children) {
     el.onclick = () => {
       const pin = pins.find(p => String(p.id) === el.dataset.id);
-      if (pin) { if (map) map.setCenter(pin); openPin(pin); }
+      if (pin) { if (map) { viewManual = true; map.setCenter(pin); } openPin(pin); }
     };
   }
 }
@@ -465,6 +465,7 @@ function setupLongPress() {
 
 // ---- search (住所検索: Geocoding API。長押しと同じ「選んだ場所」に載せる) ----
 function showResult(r) {
+  viewManual = true;   // 検索で動かした地図。選んだ場所を閉じたあとも、この場所を外の地図で開く
   const loc = r.geometry.location, lat = loc.lat(), lng = loc.lng(), lt = r.geometry.location_type;
   if (lt === "ROOFTOP" || lt === "RANGE_INTERPOLATED") { map.setCenter({ lat, lng }); map.setZoom(18); }
   else if (r.geometry.viewport) map.fitBounds(r.geometry.viewport);
@@ -517,11 +518,19 @@ function bingUrl(lat, lng) {
 function yahooUrl(lat, lng) {
   return "https://map.yahoo.co.jp/?lat=" + lat.toFixed(6) + "&lon=" + lng.toFixed(6) + "&zoom=19&maptype=basic";
 }
-function mapTarget() {   // 選んだ場所 → 現在地 → 地図の中心 の順
-  if (sel) return { lat: sel.lat, lng: sel.lng };
-  if (me) return { lat: me.lat, lng: me.lng };
+// 地図を手で動かしている（ドラッグ・検索・近くの一覧から選択）あいだ true。「現在地」ボタンか最初の位置取得で false に戻る。
+// 歩いているだけなら false のまま（現在地を開く）。手で動かしたあとは、いま見ている地図の中心を開く。
+let viewManual = false;
+function mapCenter() {
   const c = map && map.getCenter();
   return c ? { lat: c.lat(), lng: c.lng() } : null;
+}
+function mapTarget() {   // 選んだ場所 → 手で動かした地図の中心 → 現在地 → 地図の中心 の順
+  if (sel) return { lat: sel.lat, lng: sel.lng };
+  const c = viewManual && mapCenter();
+  if (c) return c;
+  if (me) return { lat: me.lat, lng: me.lng };
+  return mapCenter();
 }
 function openExternalMap(urlOf) {
   const t = mapTarget();
@@ -746,7 +755,7 @@ $("importFile").onchange = async e => {
     "件は見送り（端末の方が新しい・削除済み・形式が不正のどれか）";
   sync();
 };
-$("locate").onclick = () => { if (me && map) { map.setCenter(me); map.setZoom(18); } };
+$("locate").onclick = () => { if (me && map) { viewManual = false; map.setCenter(me); map.setZoom(18); } };
 
 // ---- boot ----
 async function initMap() {
@@ -755,6 +764,7 @@ async function initMap() {
     disableDefaultUI: true, zoomControl: true, clickableIcons: false
   });
   geocoder = new google.maps.Geocoder();
+  map.addListener("dragstart", () => { viewManual = true; });   // 手で動かした
   setupLongPress();   // 地図の新規ピンは長押しで（タップでは開かない）
   pins = await dbAll();
   renderMarkers();
