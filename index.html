@@ -508,12 +508,12 @@ $("searchForm").onsubmit = async e => {
 };
 $("q").addEventListener("input", () => { if (!$("q").value) $("results").textContent = ""; });
 
-// ---- 番号つき地図（Bing・Yahoo!マップを別のタブで開く。建物ごとの番号が出る） ----
+// ---- 外の地図（Bing・Yahoo!マップを別のタブで開く。建物ごとの番号が出るのは Bing。Yahoo のブラウザ版は住所の見出しまで） ----
 // Bing: 埋め込み（/maps/embed）は iPhone の Safari だと Bing 側のエラー（BM is not defined）で真っ白になるため使わない。
 //   目印（sp=point...）を付けると画面の下半分を覆う案内が開いて番号が隠れるので付けない。開いた地点が地図の中央になる。
 // Yahoo!マップ: 地図を表示する API（JavaScript マップ API など）は 2020-10-31 に終了している。URL で位置と倍率を渡して開くだけ
 //   iPhone は、Yahoo!マップのアプリが担当する道（map.yahoo.co.jp の / や /place など）を開くと、ブラウザを通らずアプリを起動する。
-//   旧い形の /maps は担当外で、ブラウザで開いたあと Yahoo が /place?lat=…&lon=…&zoom=19 に付け替える（z は新しい zoom より 2 大きい: z=21 → zoom=19）
+//   旧い形の /maps は担当外なので、ブラウザで開くはず（実機では未確認）。そのあと Yahoo が /place?lat=…&lon=…&zoom=19 に付け替える（z は新しい zoom より 2 大きい: z=21 → zoom=19）
 function bingUrl(lat, lng) {
   return "https://www.bing.com/maps?cp=" + lat.toFixed(6) + "%7E" + lng.toFixed(6) + "&lvl=20&style=r&cc=jp";
 }

@@ -205,7 +205,7 @@ GPS の行 `#sub` は、空のときも 1 行ぶんの高さを確保する（�
 **アプリではなくブラウザで開く（2026-12-09）:** 最初は `https://map.yahoo.co.jp/?lat=…&lon=…&zoom=19&maptype=basic` を開いていたが、iPhone で押すと Yahoo!マップのアプリが
 勝手に起動した。原因は、Yahoo が iPhone に「この道（パス）はアプリで開く」と登録していること
 （`https://map.yahoo.co.jp/.well-known/apple-app-site-association`。担当は `/`・`/place`・`/address`・`/route`・`/mobile/…` など）。`/?lat=…` はそのトップ（`/`）に当たる。
-旧い形の `/maps` は登録の外で、iPhone はブラウザで開く。そのあと Yahoo のサーバーが `/place?lat=…&lon=…&zoom=19&maptype=basic` に付け替える（301）。
+旧い形の `/maps` は登録の外なので、iPhone はブラウザで開くはず（実機では未確認）。そのあと Yahoo のサーバーが `/place?lat=…&lon=…&zoom=19&maptype=basic` に付け替える（301）。
 iPhone がアプリかブラウザかを決めるのは、最初に開くアドレス（付け替え後ではない）という前提に立つ。`z` は新しい `zoom` より 2 大きい（z=21 → zoom=19。実測）。
 付け替え先の画面は、指した地点に赤い印が付き、その下に「東京都新宿区西新宿２丁目８」のような住所の見出しが出る（`/?lat=…` のときは印も見出しも出ない）。
 - **確かめていないこと:** 実機の iPhone で、アプリが起動しないこと（デスクトップの Chrome に iPhone のふりをさせて、付け替え後の画面と倍率までを確かめただけ）。
