@@ -512,11 +512,13 @@ $("q").addEventListener("input", () => { if (!$("q").value) $("results").textCon
 // Bing: 埋め込み（/maps/embed）は iPhone の Safari だと Bing 側のエラー（BM is not defined）で真っ白になるため使わない。
 //   目印（sp=point...）を付けると画面の下半分を覆う案内が開いて番号が隠れるので付けない。開いた地点が地図の中央になる。
 // Yahoo!マップ: 地図を表示する API（JavaScript マップ API など）は 2020-10-31 に終了している。URL で位置と倍率を渡して開くだけ
+//   iPhone は、Yahoo!マップのアプリが担当する道（map.yahoo.co.jp の / や /place など）を開くと、ブラウザを通らずアプリを起動する。
+//   旧い形の /maps は担当外で、ブラウザで開いたあと Yahoo が /place?lat=…&lon=…&zoom=19 に付け替える（z は新しい zoom より 2 大きい: z=21 → zoom=19）
 function bingUrl(lat, lng) {
   return "https://www.bing.com/maps?cp=" + lat.toFixed(6) + "%7E" + lng.toFixed(6) + "&lvl=20&style=r&cc=jp";
 }
 function yahooUrl(lat, lng) {
-  return "https://map.yahoo.co.jp/?lat=" + lat.toFixed(6) + "&lon=" + lng.toFixed(6) + "&zoom=19&maptype=basic";
+  return "https://map.yahoo.co.jp/maps?lat=" + lat.toFixed(6) + "&lon=" + lng.toFixed(6) + "&z=21&mode=map&type=scroll";
 }
 // 地図を手で動かしている（ドラッグ・検索・近くの一覧から選択）あいだ true。「現在地」ボタンか最初の位置取得で false に戻る。
 // 歩いているだけなら false のまま（現在地を開く）。手で動かしたあとは、いま見ている地図の中心を開く。
