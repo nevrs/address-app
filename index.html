@@ -34,6 +34,8 @@
   .barRow + .barRow { margin-top: 6px; }
   #bar button { flex: 1 1 0; min-width: 0; padding: 10px 6px; font-size: 15px; white-space: nowrap; overflow: hidden; }   /* 1段に最大3つ。幅は均等で、文字が変わっても動かない。万一足りなくても枠の外へは出さない */
   @media (max-width: 340px) { #bar button { font-size: 13px; padding: 10px 3px; } }   /* 幅の狭い端末（実機のフォントは幅が違うことがある） */
+  #toast { position: fixed; left: 14px; right: 14px; bottom: calc(env(safe-area-inset-bottom) + 130px); z-index: 10; padding: 10px 12px; border-radius: 10px; background: rgba(32,33,36,.92); color: #fff; font-size: 14px; line-height: 1.4; word-break: break-all; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; pointer-events: none; }   /* 重ねるだけ（レイアウトを動かさない）。住所の後ろ（番地）が見えるよう、3 行まで折り返す */
+  #toast[hidden] { display: none; }
   #syncBtn.busy { color: #888; }
   #syncBtn.ok { border-color: #2e7d32; }
   #syncBtn.err { color: #b3261e; border-color: #b3261e; }
@@ -72,6 +74,7 @@
   </div>
 </div>
 <div id="nearby"></div>
+<div id="toast" hidden role="status"></div>
 <div id="bar">
   <div class="barRow">
     <button id="locate" class="primary">現在地</button>
@@ -288,7 +291,7 @@ function onPos(p) {
     lastGeocodeAt = now; lastGeocodePos = { ...me };
     const accAsked = me.acc;   // 「付近」かどうかは、問い合わせた時点の精度で決める（返事が来るまでに変わりうる）
     reverseGeocodeFull(me.lat, me.lng).then(r => {
-      if (r.address) setAddr(shortAddress(r.address, r.comps), accAsked > 25);
+      if (r.address) { curAddr = r.address; setAddr(shortAddress(r.address, r.comps), accAsked > 25); }
     });
   }
 }
@@ -398,12 +401,12 @@ function renderSelNote() {
   if (sel.approx) notes.push("位置はおおよそ。正確な場所は長押しで選べる");
   $("selNote").textContent = notes.join(" / ");
 }
-async function selectPoint(lat, lng, known, approx) {   // known: 住所が分かっていれば渡す（検索結果）
+async function selectPoint(lat, lng, known, approx, query) {   // known: 住所が分かっていれば渡す（検索結果）。query: 検索で入れた文字
   const seq = ++selSeq;
   $("results").textContent = "";   // どの経路で選んでも検索結果の一覧は閉じる
   const here = { lat, lng };
   const hit = pins.map(p => ({ p, d: dist(here, p) })).filter(x => x.d <= 15).sort((a, b) => a.d - b.d)[0];
-  sel = { lat, lng, address: known || "", approx: !!approx, near: hit ? hit.p : null };
+  sel = { lat, lng, address: known || "", approx: !!approx, near: hit ? hit.p : null, query: query || "" };
   if (!selMarker) {
     selMarker = new google.maps.Marker({ map, zIndex: 999,
       icon: { path: google.maps.SymbolPath.CIRCLE, scale: 10, fillColor: "#e8710a", fillOpacity: 1, strokeColor: "#fff", strokeWeight: 3 } });
@@ -464,14 +467,14 @@ function setupLongPress() {
 }
 
 // ---- search (住所検索: Geocoding API。長押しと同じ「選んだ場所」に載せる) ----
-function showResult(r) {
+function showResult(r, query) {
   viewManual = true;   // 検索で動かした地図。選んだ場所を閉じたあとも、この場所を外の地図で開く
   const loc = r.geometry.location, lat = loc.lat(), lng = loc.lng(), lt = r.geometry.location_type;
   if (lt === "ROOFTOP" || lt === "RANGE_INTERPOLATED") { map.setCenter({ lat, lng }); map.setZoom(18); }
   else if (r.geometry.viewport) map.fitBounds(r.geometry.viewport);
   else { map.setCenter({ lat, lng }); map.setZoom(16); }
   $("results").textContent = "";
-  selectPoint(lat, lng, cleanAddr(r.formatted_address), lt !== "ROOFTOP");
+  selectPoint(lat, lng, cleanAddr(r.formatted_address), lt !== "ROOFTOP", query);
 }
 function resultsMsg(text) {
   const d = document.createElement("div");
@@ -497,11 +500,11 @@ $("searchForm").onsubmit = async e => {
   }
   if (!results || !results.length) { resultsMsg("見つからない"); return; }   // reject ではなく空で返る場合の保険
   results = results.slice(0, 5);
-  if (results.length === 1) { showResult(results[0]); return; }
+  if (results.length === 1) { showResult(results[0], q); return; }
   const rows = results.map(r => {
     const d = document.createElement("div");
     d.textContent = cleanAddr(r.formatted_address);
-    d.onclick = () => showResult(r);
+    d.onclick = () => showResult(r, q);
     return d;
   });
   $("results").replaceChildren(...rows);
@@ -534,9 +537,38 @@ function mapTarget() {   // 選んだ場所 → 手で動かした地図の中�
   if (me) return { lat: me.lat, lng: me.lng };
   return mapCenter();
 }
+// ---- 外の地図を開くとき、いま指している住所をクリップボードへ（ゼンリンなどの検索欄にそのまま貼れる） ----
+// 画面の中だけで使い、端末にも GitHub にも保存しない。クリップボードは端末の共有の場所なので、押すたびに前のコピーは置き換わる。
+let curAddr = "";   // 現在地の住所（逆引きの答え）。onPos が入れる
+function addressToCopy() {
+  if (sel) {
+    // 検索したとき: 位置がおおよそなら、出てきた住所には番地がない。入れた文字のほうが、指定した住所に近い
+    if (sel.query) return sel.approx || !sel.address ? sel.query : sel.address;
+    return (sel.near && sel.near.address) || sel.address || "";   // 長押し: 近くに訂正済みがあれば、自分が直した住所を先に
+  }
+  return viewManual ? "" : curAddr;   // 手で動かした地図の中心は、住所が分からない（現在地の住所を入れると別の場所になる）
+}
+function normalizeForCopy(s) {   // 検索欄で使う形: 全角の数字・記号を半角に、番地のハイフンの変種を - に
+  return (s || "").normalize("NFKC").replace(/(\d)[−‐‑‒–—―ー](?=\d)/g, "$1-").replace(/\s+/g, " ").trim();
+}
+let toastTimer = null;
+function showToast(text) {   // 画面の上に重ねるだけ（レイアウトは動かさない）
+  $("toast").textContent = text;
+  $("toast").hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $("toast").hidden = true; }, 5000);
+}
+function copyForMap() {   // クリックの処理の中で同期的に呼ぶこと。待ってから呼ぶと、iPhone はコピーも新しいタブも許さない
+  const text = normalizeForCopy(addressToCopy());
+  if (!text) { showToast("コピーする住所がない（長押しで場所を選ぶと、住所が出る）"); return; }
+  let p;
+  try { p = navigator.clipboard.writeText(text); } catch (e) { p = Promise.reject(e); }   // clipboard がない・許されないとき
+  p.then(() => showToast("住所をコピーした: " + text), () => showToast("住所をコピーできなかった"));
+}
 function openExternalMap(urlOf) {
   const t = mapTarget();
   if (!t) { $("sub").textContent = "位置がまだ取れていない"; return; }
+  copyForMap();
   window.open(urlOf(t.lat, t.lng), "_blank", "noopener,noreferrer");   // ボタンを押したときだけ、その地点の座標が相手に渡る
 }
 $("bingBtn").onclick = () => openExternalMap(bingUrl);
@@ -553,6 +585,7 @@ $("zenBtn").onclick = () => {
     $("zenMsg").textContent = u ? "保存した URL は使えない形。入れ直してほしい" : "最初にゼンリンの URL を保存してほしい";
     return;
   }
+  copyForMap();   // 開いた先の検索欄に貼れるように
   window.open(u, "_blank", "noopener,noreferrer");
 };
 $("zenSave").onclick = () => {
