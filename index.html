@@ -297,6 +297,7 @@ function onPos(p) {
   }
 }
 function onPosErr(e) {
+  curAddr = ""; lastGeocodePos = null;   // 見出しが「位置を取得できない」の間は、前の住所をコピーに使わない。位置が戻ったら、動かなくても住所を引き直す
   setAddr("位置を取得できない");
   $("sub").textContent = e.message || "";
 }
@@ -565,7 +566,7 @@ function showToast(text) {   // 画面の上に重ねるだけ（レイアウト
 function copyForMap() {   // クリックの処理の中で同期的に呼ぶこと。待ってから呼ぶと、iPhone はコピーも新しいタブも許さない
   const text = normalizeForCopy(addressToCopy());
   if (!text) {
-    const why = sel ? "住所がまだ取れていない" : viewManual ? "動かした地図の中心は住所が分からない。長押しで場所を選ぶと出る" : "現在地の住所がまだ取れていない";
+    const why = sel ? "選んだ場所の住所が取れていない（取得中か、取得できなかった）" : viewManual ? "地図の中心は住所が分からない。長押しで場所を選ぶと出る" : "現在地の住所が取れていない";
     showToast("住所はコピーしなかった（" + why + "）");
     return;
   }
