@@ -290,8 +290,9 @@ function onPos(p) {
   if (geocoder && moved && now - lastGeocodeAt > 5000) {
     lastGeocodeAt = now; lastGeocodePos = { ...me };
     const accAsked = me.acc;   // 「付近」かどうかは、問い合わせた時点の精度で決める（返事が来るまでに変わりうる）
+    const askedPos = { lat: me.lat, lng: me.lng };   // どこで引いた住所かを覚える（コピーするとき、いまの場所と離れていないか見る）
     reverseGeocodeFull(me.lat, me.lng).then(r => {
-      if (r.address) { curAddr = r.address; setAddr(shortAddress(r.address, r.comps), accAsked > 25); }
+      if (r.address) { curAddr = r.address; curAddrPos = askedPos; setAddr(shortAddress(r.address, r.comps), accAsked > 25); }
     });
   }
 }
@@ -539,14 +540,17 @@ function mapTarget() {   // 選んだ場所 → 手で動かした地図の中�
 }
 // ---- 外の地図を開くとき、いま指している住所をクリップボードへ（ゼンリンなどの検索欄にそのまま貼れる） ----
 // 画面の中だけで使い、端末にも GitHub にも保存しない。クリップボードは端末の共有の場所なので、押すたびに前のコピーは置き換わる。
-let curAddr = "";   // 現在地の住所（逆引きの答え）。onPos が入れる
+let curAddr = "", curAddrPos = null;   // 現在地の住所（逆引きの答え）と、それを引いた場所。onPos が入れる
 function addressToCopy() {
   if (sel) {
     // 検索したとき: 位置がおおよそなら、出てきた住所には番地がない。入れた文字のほうが、指定した住所に近い
     if (sel.query) return sel.approx || !sel.address ? sel.query : sel.address;
-    return (sel.near && sel.near.address) || sel.address || "";   // 長押し: 近くに訂正済みがあれば、自分が直した住所を先に
+    const near = sel.near && pins.find(p => p.id === sel.near.id);   // 選んだあとの同期で変わった・消えたときに備えて引き直す（selFix と同じ）
+    return (near && near.address) || sel.address || "";   // 長押し: 近くに訂正済みがあれば、自分が直した住所を先に
   }
-  return viewManual ? "" : curAddr;   // 手で動かした地図の中心は、住所が分からない（現在地の住所を入れると別の場所になる）
+  if (viewManual) return "";   // 手で動かした地図の中心は、住所が分からない（現在地の住所を入れると別の場所になる）
+  // 現在地の住所は、それを引いた場所から 30 m 以内のときだけ。逆引きが失敗したまま歩いたあとに、前の場所の住所を渡さない
+  return curAddr && me && curAddrPos && dist(me, curAddrPos) <= 30 ? curAddr : "";
 }
 function normalizeForCopy(s) {   // 検索欄で使う形: 全角の数字・記号を半角に、番地のハイフンの変種を - に
   return (s || "").normalize("NFKC").replace(/(\d)[−‐‑‒–—―ー](?=\d)/g, "$1-").replace(/\s+/g, " ").trim();
@@ -560,7 +564,11 @@ function showToast(text) {   // 画面の上に重ねるだけ（レイアウト
 }
 function copyForMap() {   // クリックの処理の中で同期的に呼ぶこと。待ってから呼ぶと、iPhone はコピーも新しいタブも許さない
   const text = normalizeForCopy(addressToCopy());
-  if (!text) { showToast("コピーする住所がない（長押しで場所を選ぶと、住所が出る）"); return; }
+  if (!text) {
+    const why = sel ? "住所がまだ取れていない" : viewManual ? "動かした地図の中心は住所が分からない。長押しで場所を選ぶと出る" : "現在地の住所がまだ取れていない";
+    showToast("住所はコピーしなかった（" + why + "）");
+    return;
+  }
   let p;
   try { p = navigator.clipboard.writeText(text); } catch (e) { p = Promise.reject(e); }   // clipboard がない・許されないとき
   p.then(() => showToast("住所をコピーした: " + text), () => showToast("住所をコピーできなかった"));
