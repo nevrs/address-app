@@ -29,8 +29,11 @@
   #selNote:empty { display: none; }
   .selrow { display: flex; gap: 8px; margin-top: 8px; }
   .selrow .primary { flex: 1; }
-  #bar { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px calc(env(safe-area-inset-bottom) + 10px); background: #fff; border-top: 1px solid #ddd; }
-  #bar button { padding: 10px 9px; font-size: 15px; white-space: nowrap; }   /* 4つ並べても 375px 幅に収める。もっと狭ければ折り返す */
+  #bar { padding: 10px 14px calc(env(safe-area-inset-bottom) + 10px); background: #fff; border-top: 1px solid #ddd; }
+  .barRow { display: flex; gap: 6px; }
+  .barRow + .barRow { margin-top: 6px; }
+  #bar button { flex: 1 1 0; min-width: 0; padding: 10px 6px; font-size: 15px; white-space: nowrap; overflow: hidden; }   /* 1段に最大3つ。幅は均等で、文字が変わっても動かない。万一足りなくても枠の外へは出さない */
+  @media (max-width: 340px) { #bar button { font-size: 13px; padding: 10px 3px; } }   /* 幅の狭い端末（実機のフォントは幅が違うことがある） */
   #syncBtn.busy { color: #888; }
   #syncBtn.ok { border-color: #2e7d32; }
   #syncBtn.err { color: #b3261e; border-color: #b3261e; }
@@ -70,10 +73,15 @@
 </div>
 <div id="nearby"></div>
 <div id="bar">
-  <button id="locate" class="primary">現在地</button>
-  <button id="bingBtn">番号地図↗</button>
-  <button id="zenBtn">ゼンリン↗</button>
-  <button id="syncBtn">同期</button>
+  <div class="barRow">
+    <button id="locate" class="primary">現在地</button>
+    <button id="syncBtn">同期</button>
+  </div>
+  <div class="barRow">
+    <button id="bingBtn">Bing↗</button>
+    <button id="yahooBtn">Yahoo↗</button>
+    <button id="zenBtn">ゼンリン↗</button>
+  </div>
 </div>
 
 <dialog id="syncDlg">
@@ -499,23 +507,29 @@ $("searchForm").onsubmit = async e => {
 };
 $("q").addEventListener("input", () => { if (!$("q").value) $("results").textContent = ""; });
 
-// ---- 番号つき地図（Bing 地図を別のタブで開く。建物ごとの番号が出る） ----
-// 埋め込み（/maps/embed）は iPhone の Safari だと Bing 側のエラー（BM is not defined）で真っ白になるため使わない。
-// 目印（sp=point...）を付けると画面の下半分を覆う案内が開いて番号が隠れるので付けない。開いた地点が地図の中央になる。
+// ---- 番号つき地図（Bing・Yahoo!マップを別のタブで開く。建物ごとの番号が出る） ----
+// Bing: 埋め込み（/maps/embed）は iPhone の Safari だと Bing 側のエラー（BM is not defined）で真っ白になるため使わない。
+//   目印（sp=point...）を付けると画面の下半分を覆う案内が開いて番号が隠れるので付けない。開いた地点が地図の中央になる。
+// Yahoo!マップ: 地図を表示する API（JavaScript マップ API など）は 2020-10-31 に終了している。URL で位置と倍率を渡して開くだけ
 function bingUrl(lat, lng) {
   return "https://www.bing.com/maps?cp=" + lat.toFixed(6) + "%7E" + lng.toFixed(6) + "&lvl=20&style=r&cc=jp";
 }
-function bingTarget() {   // 選んだ場所 → 現在地 → 地図の中心 の順
+function yahooUrl(lat, lng) {
+  return "https://map.yahoo.co.jp/?lat=" + lat.toFixed(6) + "&lon=" + lng.toFixed(6) + "&zoom=19&maptype=basic";
+}
+function mapTarget() {   // 選んだ場所 → 現在地 → 地図の中心 の順
   if (sel) return { lat: sel.lat, lng: sel.lng };
   if (me) return { lat: me.lat, lng: me.lng };
   const c = map && map.getCenter();
   return c ? { lat: c.lat(), lng: c.lng() } : null;
 }
-$("bingBtn").onclick = () => {
-  const t = bingTarget();
+function openExternalMap(urlOf) {
+  const t = mapTarget();
   if (!t) { $("sub").textContent = "位置がまだ取れていない"; return; }
-  window.open(bingUrl(t.lat, t.lng), "_blank", "noopener,noreferrer");   // ボタンを押したときだけ、その地点の座標が Bing に渡る
-};
+  window.open(urlOf(t.lat, t.lng), "_blank", "noopener,noreferrer");   // ボタンを押したときだけ、その地点の座標が相手に渡る
+}
+$("bingBtn").onclick = () => openExternalMap(bingUrl);
+$("yahooBtn").onclick = () => openExternalMap(yahooUrl);
 
 // ---- ゼンリンスマート地図（自分の契約の URL を端末に置いて、1回で開く） ----
 // URL の enc= は暗号化された 128 バイト（契約やログインにひもづくとみて秘密扱い）。リポにも pins.json にも置かず、この端末の localStorage だけに保存する。
