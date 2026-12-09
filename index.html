@@ -44,6 +44,10 @@
   .pinLabel .m { color: #555; font-size: 12px; white-space: pre-line; word-break: break-all; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }   /* メモは 2 行まで */
   #map.zoomedOut .pinLabel .box { display: none; }   /* 引いた地図では点だけ */
   #usage { margin: 8px; padding: 3px 8px; border-radius: 6px; background: rgba(255,255,255,.92); color: #555; font-size: 12px; line-height: 1.4; box-shadow: 0 1px 3px rgba(0,0,0,.3); pointer-events: none; }   /* 地図の左上。Google への問い合わせの数え（目安） */
+  #baseCtl { margin: 8px; text-align: right; }   /* 地図の右上。Google / 地理院の切り替え */
+  #baseCtl button { font-size: 13px; padding: 6px 10px; background: rgba(255,255,255,.95); border: 1px solid #bbb; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
+  #baseCtl .credit { display: inline-block; margin-top: 4px; padding: 2px 6px; background: rgba(255,255,255,.9); border-radius: 4px; font-size: 11px; color: #1a0dab; }   /* 地理院タイルの出典（地理院のときだけ） */
+  #baseCtl .credit[hidden] { display: none; }
   #usage.warn { background: #fff3cd; color: #8a5300; }
   #usage.hot, #usage.over { background: #fde7e9; color: #b3261e; font-weight: 700; }
   #syncBtn.busy { color: #888; }
@@ -972,6 +976,64 @@ $("importFile").onchange = async e => {
 };
 $("locate").onclick = () => { if (me && map) { viewManual = false; map.setCenter(me); map.setZoom(18); } };
 
+// ---- base map: Google の地図 / 国土地理院の地図（試し） ----
+// 地理院タイル（標準地図）を、Google 地図の「別の地図の種類」として差し込む（ImageMapType）。ピン・長押し・文字・現在地は、そのまま動く。
+// 切り替えるだけで、Google の地図の部品は読み込んだまま（地図の読み込みの数は変わらない）。出典の表示が、地理院タイルの利用条件。
+const GSI_URL = "https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png";
+const GSI_MAX_ZOOM = 18;   // 標準地図のタイルは 18 まで（19 は存在しない）
+function gsiTileUrl(x, y, z) {
+  const n = Math.pow(2, z);
+  if (!(y >= 0 && y < n)) return null;   // 地図の上下の外
+  const wx = ((x % n) + n) % n;           // 経度は一周する
+  return GSI_URL.replace("{z}", z).replace("{x}", wx).replace("{y}", y);
+}
+function gsiMapType() {
+  return new google.maps.ImageMapType({
+    name: "地理院", alt: "国土地理院 標準地図", tileSize: new google.maps.Size(256, 256),
+    minZoom: 5, maxZoom: GSI_MAX_ZOOM,
+    getTileUrl: (c, z) => gsiTileUrl(c.x, c.y, z)
+  });
+}
+let useGsi = false, baseCtl = null;
+function makeBaseControl() {   // 地図の右上に重ねる: 切り替えボタンと、地理院のときだけ出す出典
+  const el = document.createElement("div");
+  el.id = "baseCtl";
+  const btn = document.createElement("button");
+  btn.type = "button";
+  const credit = document.createElement("a");
+  credit.className = "credit";
+  credit.textContent = "出典: 地理院タイル";
+  credit.href = "https://maps.gsi.go.jp/development/ichiran.html";
+  credit.target = "_blank";
+  credit.rel = "noopener noreferrer";   // このアプリの URL を、参照元として先方に送らない
+  el.appendChild(btn);
+  el.appendChild(credit);
+  return { el, btn, credit };
+}
+function applyBaseMap() {
+  map.setMapTypeId(useGsi ? "gsi" : "roadmap");
+  if (baseCtl) {
+    baseCtl.btn.textContent = useGsi ? "Google に戻す" : "地理院で見る";
+    baseCtl.credit.hidden = !useGsi;
+  }
+}
+function setBaseMap(gsi) {   // 選んだ地図は、この端末に覚える（保存できなくても、その場の切り替えは効く）
+  useGsi = !!gsi;
+  try { if (useGsi) localStorage.setItem("baseMap", "gsi"); else localStorage.removeItem("baseMap"); } catch (e) {}
+  applyBaseMap();
+}
+function initBaseMap() {   // initMap から 1 回
+  let saved = false;
+  try { saved = localStorage.getItem("baseMap") === "gsi"; } catch (e) {}
+  useGsi = saved;
+  map.mapTypes.set("gsi", gsiMapType());
+  baseCtl = makeBaseControl();
+  baseCtl.btn.addEventListener("click", () => setBaseMap(!useGsi));
+  map.controls[google.maps.ControlPosition.TOP_RIGHT].push(baseCtl.el);
+  applyBaseMap();
+}
+// ---- end base map ----
+
 // ---- boot ----
 async function initMap() {
   map = new google.maps.Map($("map"), {
@@ -988,6 +1050,7 @@ async function initMap() {
   map.addListener("dragstart", () => { viewManual = true; });   // 手で動かした
   map.addListener("zoom_changed", syncLabelZoom);
   syncLabelZoom();
+  initBaseMap();   // 地図の種類（Google / 地理院）を、覚えている選択どおりに
   setupLongPress();   // 地図の新規ピンは長押しで（タップでは開かない）
   pins = await dbAll();
   renderMarkers();
