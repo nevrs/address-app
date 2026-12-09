@@ -36,6 +36,13 @@
   @media (max-width: 340px) { #bar button { font-size: 13px; padding: 10px 3px; } }   /* 幅の狭い端末（実機のフォントは幅が違うことがある） */
   #toast { position: fixed; left: 14px; right: 14px; bottom: calc(env(safe-area-inset-bottom) + 130px); z-index: 10; padding: 10px 12px; border-radius: 10px; background: rgba(32,33,36,.92); color: #fff; font-size: 14px; line-height: 1.4; word-break: break-all; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; pointer-events: none; }   /* 重ねるだけ（レイアウトを動かさない）。住所の後ろ（番地）が見えるよう、3 行まで折り返す */
   #toast[hidden] { display: none; }
+  /* 保存した訂正を地図に置く文字。.dot が正確な地点（幅 0 の土台の原点）で、文字の箱はその上 */
+  .pinLabel { position: absolute; width: 0; height: 0; pointer-events: none; }   /* クリックは受けない。ドラッグ・ピンチは地図にそのまま通る。タップは attachTap で座標から判定する */
+  .pinLabel .dot { position: absolute; left: -5px; top: -5px; width: 10px; height: 10px; border-radius: 50%; background: #d93025; border: 2px solid #fff; box-shadow: 0 0 2px rgba(0,0,0,.55); }
+  .pinLabel .box { position: absolute; left: 0; bottom: 8px; transform: translateX(-50%); width: max-content; max-width: 190px; padding: 4px 7px; border: 1px solid #d93025; border-radius: 6px; background: rgba(255,255,255,.95); color: #202124; font-size: 13px; line-height: 1.35; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
+  .pinLabel .a { font-weight: 700; word-break: break-all; }
+  .pinLabel .m { color: #555; font-size: 12px; white-space: pre-line; word-break: break-all; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }   /* メモは 2 行まで */
+  #map.zoomedOut .pinLabel .box { display: none; }   /* 引いた地図では点だけ */
   #syncBtn.busy { color: #888; }
   #syncBtn.ok { border-color: #2e7d32; }
   #syncBtn.err { color: #b3261e; border-color: #b3261e; }
@@ -303,13 +310,78 @@ function onPosErr(e) {
 }
 
 // ---- pins ----
+// ---- pin labels: 保存した訂正は、赤いピンではなく、直した住所とメモを「文字」にして、その地点に置く ----
+// 文字の下に小さな点があり、点が正確な地点。引いた地図（LABEL_MIN_ZOOM 未満）では、文字が重なるので点だけにする。
+// 置く層は overlayLayer（印の層より下）。現在地の青い点・選んだ場所のオレンジの印を、文字が覆わない。
+// この層はクリックを受けないので、タップは座標で判定する（attachTap → labelAt → hit）。長押し・ドラッグ・ピンチは、文字の上からでも地図にそのまま通る。
+function pinLabelEl(pin) {   // textContent だけを使う（メモや住所を HTML として解釈しない）。子は [箱, 点] の順
+  const root = document.createElement("div");
+  root.className = "pinLabel";
+  const box = document.createElement("div");
+  box.className = "box";
+  const a = document.createElement("div");
+  a.className = "a";
+  a.textContent = displayAddress(pin) || "（未入力）";   // 直した住所。なければ状態（住所なし など）
+  box.appendChild(a);
+  if (pin.memo) {
+    const m = document.createElement("div");
+    m.className = "m";
+    m.textContent = pin.memo;
+    box.appendChild(m);
+  }
+  const dot = document.createElement("div");
+  dot.className = "dot";
+  root.appendChild(box);
+  root.appendChild(dot);
+  return root;
+}
+let PinLabel = null;
+function pinLabelClass() {   // google.maps が読み込まれてから作る（OverlayView を継承するため）
+  if (PinLabel) return PinLabel;
+  PinLabel = class extends google.maps.OverlayView {
+    constructor(pin, onTap) { super(); this.pin = pin; this.onTap = onTap; this.el = null; }
+    onAdd() {
+      this.el = pinLabelEl(this.pin);
+      this.getPanes().overlayLayer.appendChild(this.el);
+    }
+    draw() {
+      const proj = this.getProjection();
+      if (!proj || !this.el) return;
+      const pt = proj.fromLatLngToDivPixel(new google.maps.LatLng(this.pin.lat, this.pin.lng));
+      if (!pt) return;
+      this.el.style.left = pt.x + "px";
+      this.el.style.top = pt.y + "px";
+    }
+    onRemove() { if (this.el) { this.el.remove(); this.el = null; } }
+    hit(x, y) {   // 画面の座標（clientX, clientY）が、この文字の箱の上か、点のまわり（指の太さぶん）か
+      if (!this.el) return false;
+      const [box, dot] = this.el.children;
+      const inside = (r, pad) => x >= r.left - pad && x <= r.right + pad && y >= r.top - pad && y <= r.bottom + pad;
+      const b = box.getBoundingClientRect();
+      if (b.width > 0 && b.height > 0 && inside(b, 4)) return true;   // 点だけの表示のときは、箱は消えていて大きさが 0
+      return inside(dot.getBoundingClientRect(), 12);
+    }
+  };
+  return PinLabel;
+}
+const LABEL_MIN_ZOOM = 17;
+function syncLabelZoom() { $("map").classList.toggle("zoomedOut", map.getZoom() < LABEL_MIN_ZOOM); }
+function labelAt(x, y) {   // 画面の座標にある文字（あとから置いたものが手前）。なければ null
+  let found = null;
+  for (const m of markers.values()) if (m.hit(x, y)) found = m;
+  return found;
+}
+// ---- end pin labels ----
 function renderMarkers() {
   for (const m of markers.values()) m.setMap(null);
   markers.clear();
-  for (const pin of pins) {
-    const m = new google.maps.Marker({ map, position: pin, title: displayAddress(pin) });
-    m.addListener("click", () => openPin(pin));
-    markers.set(pin.id, m);
+  if (map) {
+    const Label = pinLabelClass();
+    for (const pin of pins) {
+      const m = new Label(pin, () => openPin(pin));
+      m.setMap(map);
+      markers.set(pin.id, m);
+    }
   }
   renderNearby();
 }
@@ -382,6 +454,7 @@ $("pinSave").onclick = async () => {
   sync();
 };
 $("pinDelete").onclick = async () => {
+  if (!confirm("この訂正を削除する？（元に戻せない）")) return;   // 確認なしだと、誤タップ・遅れて届く click で消える。消すと同期で他の端末の分も消える
   if (editing.id) await dbDel(editing.id);
   pins = await dbAll();
   renderMarkers();
@@ -448,6 +521,33 @@ function attachLongPress(el, cb, ms = 500, tol = 10) {
   el.addEventListener("pointerup", cancel, true);
   el.addEventListener("pointercancel", cancel, true);
 }
+// タップ: 動かず、長押し（500 ms）より少し早い 450 ms 未満で離したとき onTap(x, y)。指もマウスも。余白は、長押しとタップが 1 ms の境目で両方動かないため。
+// 標準の click には頼らない（Google 地図が指のタップから click を出すかは未確認）。Google の操作ボタン（ズーム +/−）やリンク（ロゴ・利用規約）の上のタップは、タップに数えない
+function attachTap(el, onTap, ms = 450, tol = 10) {
+  let id = null, x0 = 0, y0 = 0, t0 = 0, live = false;
+  el.addEventListener("pointerdown", e => {
+    if (!e.isPrimary || e.button > 0 || e.ctrlKey) { live = false; return; }   // 2 本目の指（ピンチ）・マウスの右ボタン・Ctrl+クリック（Mac の右クリック）は、タップではない
+    if (e.target && e.target.closest && e.target.closest("button, a")) { live = false; return; }   // Google の操作ボタン・リンク
+    id = e.pointerId; x0 = e.clientX; y0 = e.clientY; t0 = Date.now(); live = true;
+  }, true);
+  el.addEventListener("pointermove", e => {
+    if (live && e.pointerId === id && Math.hypot(e.clientX - x0, e.clientY - y0) > tol) live = false;   // ドラッグ
+  }, true);
+  el.addEventListener("pointerup", e => {
+    const tap = live && e.pointerId === id && Date.now() - t0 < ms;
+    live = false;
+    if (tap) onTap(x0, y0);
+  }, true);
+  el.addEventListener("pointercancel", () => { live = false; }, true);
+}
+// タップで訂正の窓を開くと、指（マウス）の位置が窓の上になる。同じタップのあとにブラウザが出す click や、ダブルクリック・ダブルタップの 2 回目が、窓の部品（削除ボタンなど）に当たらないよう、
+// 開いた直後の 600 ms は click を全部捨てる（人が窓を意図して押すには早すぎる時間）。プログラムが出す click（untrusted）は捨てない。削除は、これとは別に確認も付けてある（二重の守り）
+let swallowClickUntil = 0;
+function swallowNextClick() { swallowClickUntil = Date.now() + 600; }
+function onDocClickCapture(e) {
+  if (e.isTrusted === false || Date.now() >= swallowClickUntil) return;
+  e.preventDefault(); e.stopPropagation();
+}
 let proj = null, lastPickAt = 0;
 function setupLongPress() {
   const ov = new google.maps.OverlayView();   // 画面上の位置 → 座標の変換に使う
@@ -465,6 +565,8 @@ function setupLongPress() {
     selectPoint(ll.lat(), ll.lng());
   };
   attachLongPress(el, pick);
+  document.addEventListener("click", onDocClickCapture, true);
+  attachTap(el, (x, y) => { const m = labelAt(x, y); if (m) { swallowNextClick(); m.onTap(); } });   // 文字（保存した訂正）のタップ → 訂正の窓
   el.addEventListener("contextmenu", e => { e.preventDefault(); pick(e.clientX, e.clientY); });   // PCの右クリック・Androidの長押し
 }
 
@@ -809,6 +911,8 @@ async function initMap() {
   });
   geocoder = new google.maps.Geocoder();
   map.addListener("dragstart", () => { viewManual = true; });   // 手で動かした
+  map.addListener("zoom_changed", syncLabelZoom);
+  syncLabelZoom();
   setupLongPress();   // 地図の新規ピンは長押しで（タップでは開かない）
   pins = await dbAll();
   renderMarkers();
