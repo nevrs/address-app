@@ -43,6 +43,9 @@
   .pinLabel .a { font-weight: 700; word-break: break-all; }
   .pinLabel .m { color: #555; font-size: 12px; white-space: pre-line; word-break: break-all; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }   /* メモは 2 行まで */
   #map.zoomedOut .pinLabel .box { display: none; }   /* 引いた地図では点だけ */
+  #usage { margin: 8px; padding: 3px 8px; border-radius: 6px; background: rgba(255,255,255,.92); color: #555; font-size: 12px; line-height: 1.4; box-shadow: 0 1px 3px rgba(0,0,0,.3); pointer-events: none; }   /* 地図の左上。Google への問い合わせの数え（目安） */
+  #usage.warn { background: #fff3cd; color: #8a5300; }
+  #usage.hot, #usage.over { background: #fde7e9; color: #b3261e; font-weight: 700; }
   #syncBtn.busy { color: #888; }
   #syncBtn.ok { border-color: #2e7d32; }
   #syncBtn.err { color: #b3261e; border-color: #b3261e; }
@@ -117,6 +120,9 @@
   <label>自分の区（この区の中では区名を出さない。この端末内だけに保存）</label>
   <input id="homeArea" type="text" autocapitalize="off" autocorrect="off" autocomplete="off" placeholder="○○区（空なら、どこでも区名を出す）">
   <div id="homeMsg" style="font-size:13px;color:#555;margin-top:4px"></div>
+  <label>Google の 1 日の上限（Cloud で決めた数。地図の左上の数え方に使う。この端末内だけに保存）</label>
+  <input id="gLimit" type="number" inputmode="numeric" min="1" step="1" placeholder="300">
+  <div id="gLimitMsg" style="font-size:13px;color:#555;margin-top:4px"></div>
   <label>手動バックアップ</label>
   <div class="row" style="margin-top:0">
     <button id="exportBtn">書き出し</button>
@@ -266,7 +272,7 @@ function pickCandidate(results) {
 }
 async function reverseGeocodeFull(lat, lng) {   // {address, comps}。comps は見出しの区・市町村名を構造から取るのに使う
   try {
-    const { results } = await geocoder.geocode({ location: { lat, lng }, language: "ja", region: "jp" });
+    const { results } = await geocodeCounted({ location: { lat, lng }, language: "ja", region: "jp" });
     const hit = pickCandidate(results);
     return hit ? { address: cleanAddr(hit.formatted_address), comps: hit.address_components || [] } : { address: "", comps: [] };
   } catch (e) {
@@ -276,6 +282,67 @@ async function reverseGeocodeFull(lat, lng) {   // {address, comps}。comps は�
 async function reverseGeocode(lat, lng) {
   return (await reverseGeocodeFull(lat, lng)).address;
 }
+
+// ---- usage: Google への問い合わせの数え（地図の左上に出す） ----
+// 数えるのは、この端末・このアプリが出した分だけ（住所の問い合わせ = Geocoder の呼び出し、地図の読み込み）。
+// Cloud の上限は鍵ごと（ほかの端末・ほかのアプリの分も含む）なので、これは目安。正しい数字は Cloud の画面。
+// 1 日の区切りは、Google の 1 日の上限と同じ太平洋時間の 0 時（日本時間の冬は 17 時、夏は 16 時）。保存するのは、日付・回数・Google が上限を返した時刻だけ（住所は入れない）。
+const USAGE_LIMIT_DEFAULT = 300;
+const LIMIT_SHOW_MS = 30 * 60 * 1000;   // 上限の応答を受けてから、この間は「上限の応答あり」と出す
+let usageEl = null;
+function usageDay(now) {   // 例 "2026-12-09"。比べるだけの文字列だが、形がブラウザで変わらないよう、部品から組む
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(now || new Date());
+  const get = type => (parts.find(p => p.type === type) || {}).value || "";
+  return get("year") + "-" + get("month") + "-" + get("day");
+}
+function usageLimit() {
+  const n = parseInt(localStorage.getItem("gLimit") || "", 10);
+  return n > 0 ? n : USAGE_LIMIT_DEFAULT;
+}
+function readUsage() {
+  let u = null;
+  try { u = JSON.parse(localStorage.getItem("gUsage") || "null"); } catch (e) { u = null; }
+  const day = usageDay();
+  if (!u || typeof u !== "object" || u.day !== day) return { day, geocode: 0, mapLoad: 0, limitAt: 0 };   // 日が変わったら 0 から
+  return { day, geocode: Number(u.geocode) || 0, mapLoad: Number(u.mapLoad) || 0, limitAt: Number(u.limitAt) || 0 };
+}
+function writeUsage(u) { try { localStorage.setItem("gUsage", JSON.stringify(u)); } catch (e) {} }
+function bumpUsage(kind) { try { const u = readUsage(); u[kind] += 1; writeUsage(u); renderUsage(); } catch (e) {} }   // 数えるのは付随の機能。失敗しても、地図や住所の問い合わせを止めない
+function markLimit() { try { const u = readUsage(); u.limitAt = Date.now(); writeUsage(u); renderUsage(); } catch (e) {} }
+function usageState(u, limit, now) {   // ok / warn（7 割） / hot（9 割） / over（Google が上限の応答を返した）
+  if (u.limitAt && (now === undefined ? Date.now() : now) - u.limitAt < LIMIT_SHOW_MS) return "over";
+  const r = u.geocode / limit;
+  return r >= 0.9 ? "hot" : r >= 0.7 ? "warn" : "ok";
+}
+function usageSummary() {   // 設定の窓に出す。数えが壊れていても、窓が開かなくならないよう、失敗したら空にする
+  try {
+    const u = readUsage();
+    return "今日（太平洋時間 " + u.day + "）: 住所 " + u.geocode + " 回・地図 " + u.mapLoad + " 回。日本時間の 16〜17 時ごろに 0 に戻る";
+  } catch (e) { return ""; }
+}
+function renderUsage() {
+  if (!usageEl) return;
+  try {
+    const u = readUsage(), limit = usageLimit(), st = usageState(u, limit);
+    usageEl.className = st;
+    usageEl.textContent = (st === "over" ? "Google が上限を返した " : "Google ") + "住所 " + u.geocode + "/" + limit + " 地図 " + u.mapLoad;
+  } catch (e) {}
+}
+async function geocodeCounted(req) {   // 住所の問い合わせは、全部ここを通す（数えるため）
+  bumpUsage("geocode");
+  try { return await geocoder.geocode(req); }
+  catch (e) { if (e && e.code === "OVER_QUERY_LIMIT") markLimit(); throw e; }
+}
+$("gLimit").addEventListener("change", () => {   // 設定の窓: Cloud で決めた 1 日の上限（数え方の分母）
+  const raw = $("gLimit").value.trim();
+  if (!raw) { try { localStorage.removeItem("gLimit"); } catch (e) {} $("gLimitMsg").textContent = "既定（" + USAGE_LIMIT_DEFAULT + "）に戻した"; renderUsage(); return; }
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > 1000000) { $("gLimitMsg").textContent = "1〜1000000 の整数を入れてほしい"; return; }
+  try { localStorage.setItem("gLimit", String(n)); } catch (e) { $("gLimitMsg").textContent = "保存できなかった"; return; }
+  $("gLimitMsg").textContent = "保存した: " + n;
+  renderUsage();
+});
+// ---- end usage ----
 
 // ---- current location ----
 function onPos(p) {
@@ -597,7 +664,7 @@ $("searchForm").onsubmit = async e => {
   if (b) req.bounds = b;   // いま見ている範囲を優先（絞り込みではない）
   let results;
   try {
-    ({ results } = await geocoder.geocode(req));
+    ({ results } = await geocodeCounted(req));
   } catch (err) {
     resultsMsg(err && err.code === "ZERO_RESULTS" ? "見つからない" : "検索できない（" + ((err && (err.code || err.message)) || "不明") + "）");
     return;
@@ -845,12 +912,14 @@ async function sync() {
     if (syncAgain) { syncAgain = false; sync(); }
   }
 }
-function openSyncDlg() {   // 設定の窓（同期・ゼンリンのURL・自分の区・手動バックアップ）
+function openSyncDlg() {   // 設定の窓（同期・ゼンリンのURL・自分の区・Google の上限・手動バックアップ）
   $("ghRepo").value = localStorage.getItem("ghRepo") || "nevrs/address-app-data";
   $("ghToken").value = "";
   $("zenUrl").value = "";   // 保存済みの URL は画面に出さない
   $("homeArea").value = localStorage.getItem("homeArea") || "";
   $("homeMsg").textContent = "";
+  $("gLimit").value = localStorage.getItem("gLimit") || "";
+  $("gLimitMsg").textContent = usageSummary();
   $("zenMsg").textContent = localStorage.getItem("zenUrl") ? "保存済み（変えるときだけ入れ直す）" : "未設定";
   if (!$("syncDlg").open) $("syncDlg").showModal();
 }
@@ -910,6 +979,12 @@ async function initMap() {
     disableDefaultUI: true, zoomControl: true, clickableIcons: false
   });
   geocoder = new google.maps.Geocoder();
+  bumpUsage("mapLoad");   // 地図を 1 回読み込んだ（Dynamic Maps は読み込みごとに数えられる）
+  usageEl = document.createElement("div");
+  usageEl.id = "usage";
+  map.controls[google.maps.ControlPosition.TOP_LEFT].push(usageEl);   // 地図の上に重ねる（レイアウトは動かさない）
+  renderUsage();
+  setInterval(renderUsage, 60000);   // 時間が経っただけで変わる表示（30 分で「上限」が消える・太平洋時間の 0 時で 0 に戻る）
   map.addListener("dragstart", () => { viewManual = true; });   // 手で動かした
   map.addListener("zoom_changed", syncLabelZoom);
   syncLabelZoom();
