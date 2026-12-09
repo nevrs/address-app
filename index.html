@@ -976,7 +976,7 @@ $("importFile").onchange = async e => {
 };
 $("locate").onclick = () => { if (me && map) { viewManual = false; map.setCenter(me); map.setZoom(18); } };
 
-// ---- base map: Google の地図 / 国土地理院の地図（試し） ----
+// ---- base map: 国土地理院の地図（既定）/ Google の地図 ----
 // 地理院タイル（標準地図）を、Google 地図の「別の地図の種類」として差し込む（ImageMapType）。ピン・長押し・文字・現在地は、そのまま動く。
 // 切り替えるだけで、Google の地図の部品は読み込んだまま（地図の読み込みの数は変わらない）。出典の表示が、地理院タイルの利用条件。
 const GSI_URL = "https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png";
@@ -994,7 +994,7 @@ function gsiMapType() {
     getTileUrl: (c, z) => gsiTileUrl(c.x, c.y, z)
   });
 }
-let useGsi = false, baseCtl = null;
+let useGsi = true, baseCtl = null;
 function makeBaseControl() {   // 地図の右上に重ねる: 切り替えボタンと、地理院のときだけ出す出典
   const el = document.createElement("div");
   el.id = "baseCtl";
@@ -1017,15 +1017,15 @@ function applyBaseMap() {
     baseCtl.credit.hidden = !useGsi;
   }
 }
-function setBaseMap(gsi) {   // 選んだ地図は、この端末に覚える（保存できなくても、その場の切り替えは効く）
+function setBaseMap(gsi) {   // 選んだ地図は、この端末に覚える（保存できなくても、その場の切り替えは効く）。既定は地理院なので、Google を選んだときだけ "google" と明示して覚える
   useGsi = !!gsi;
-  try { if (useGsi) localStorage.setItem("baseMap", "gsi"); else localStorage.removeItem("baseMap"); } catch (e) {}
+  try { localStorage.setItem("baseMap", useGsi ? "gsi" : "google"); } catch (e) {}
   applyBaseMap();
 }
-function initBaseMap() {   // initMap から 1 回
-  let saved = false;
-  try { saved = localStorage.getItem("baseMap") === "gsi"; } catch (e) {}
-  useGsi = saved;
+function initBaseMap() {   // initMap から 1 回。既定は地理院（本人の指示 2026-12-10: 訂正・メモを置く基準の地図）。Google を選んでいれば Google
+  let saved = null;
+  try { saved = localStorage.getItem("baseMap"); } catch (e) {}
+  useGsi = saved !== "google";
   map.mapTypes.set("gsi", gsiMapType());
   baseCtl = makeBaseControl();
   baseCtl.btn.addEventListener("click", () => setBaseMap(!useGsi));
