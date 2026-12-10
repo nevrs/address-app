@@ -45,11 +45,15 @@
   #map.zoomedOut .pinLabel .box { display: none; }   /* 引いた地図では点だけ */
   #usage { margin: 8px; padding: 3px 8px; border-radius: 6px; background: rgba(255,255,255,.92); color: #555; font-size: 12px; line-height: 1.4; box-shadow: 0 1px 3px rgba(0,0,0,.3); pointer-events: none; }   /* 地図の左上。Google への問い合わせの数え（目安） */
   #baseCtl { margin: 8px; text-align: right; }   /* 地図の右上。Google / 地理院の切り替え */
-  #baseCtl button { font-size: 13px; padding: 6px 10px; background: rgba(255,255,255,.95); border: 1px solid #bbb; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
+  #baseCtl button { touch-action: manipulation; font-size: 13px; padding: 6px 10px; background: rgba(255,255,255,.95); border: 1px solid #bbb; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
   #baseCtl .credit { display: inline-block; margin-top: 4px; padding: 2px 6px; background: rgba(255,255,255,.9); border-radius: 4px; font-size: 11px; color: #1a0dab; }   /* 地理院タイルの出典（地理院のときだけ） */
   #baseCtl .credit[hidden] { display: none; }
   #baseCtl .zoomNote { display: block; margin-top: 4px; padding: 2px 6px; background: rgba(255,255,255,.9); border-radius: 4px; font-size: 11px; color: #444; }   /* 倍率（地理院のときだけ）。18 を超えたら「引き伸ばし」 */
   #baseCtl .zoomNote[hidden] { display: none; }
+  #nudge { margin: 8px; display: grid; grid-template-columns: repeat(3, 38px); grid-template-rows: repeat(3, 38px); gap: 3px; pointer-events: none; }   /* 選んだ場所の微調整。空きのマスは、地図の操作の邪魔をしない */
+  #nudge[hidden] { display: none; }
+  #nudge button { pointer-events: auto; touch-action: manipulation; padding: 0; font-size: 16px; line-height: 1; background: rgba(255,255,255,.92); border: 1px solid #bbb; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
+  #nudge .u { grid-area: 1 / 2; } #nudge .l { grid-area: 2 / 1; } #nudge .c { grid-area: 2 / 2; font-size: 14px; } #nudge .r { grid-area: 2 / 3; } #nudge .d { grid-area: 3 / 2; }
   #usage.warn { background: #fff3cd; color: #8a5300; }
   #usage.hot, #usage.over { background: #fde7e9; color: #b3261e; font-weight: 700; }
   #syncBtn.busy { color: #888; }
@@ -537,11 +541,15 @@ $("pinDelete").onclick = async () => {
 };
 
 // ---- selected point (長押し・検索結果で選んだ場所。住所を出して訂正に進める) ----
-let sel = null, selMarker = null, selSeq = 0;   // sel: {lat, lng, address, approx, near}
+let sel = null, selMarker = null, selSeq = 0;   // sel: {lat, lng, address, approx, near, query, origin}
+let moveTimer = null, nudgePad = null;
+function syncNudgePad() { if (nudgePad) nudgePad.hidden = !sel; }   // 微調整の十字ボタンは、選んだ場所があるときだけ
 function clearSel() {
   sel = null; selSeq++;
+  clearTimeout(moveTimer);   // 動かしたあとの住所の引き直しが待っていても、やめる
   if (selMarker) { selMarker.setMap(null); selMarker = null; }
   $("sel").hidden = true;
+  syncNudgePad();
 }
 function renderSelNote() {
   const notes = [];
@@ -554,21 +562,90 @@ async function selectPoint(lat, lng, known, approx, query) {   // known: 住所�
   $("results").textContent = "";   // どの経路で選んでも検索結果の一覧は閉じる
   const here = { lat, lng };
   const hit = pins.map(p => ({ p, d: dist(here, p) })).filter(x => x.d <= 15).sort((a, b) => a.d - b.d)[0];
-  sel = { lat, lng, address: known || "", approx: !!approx, near: hit ? hit.p : null, query: query || "" };
+  clearTimeout(moveTimer);
+  sel = { lat, lng, address: known || "", approx: !!approx, near: hit ? hit.p : null, query: query || "", origin: { lat, lng, known: known || "", approx: !!approx } };
   if (!selMarker) {
-    selMarker = new google.maps.Marker({ map, zIndex: 999,
+    selMarker = new google.maps.Marker({ map, zIndex: 999, draggable: true,   // 印は、あとからドラッグして微調整できる
       icon: { path: google.maps.SymbolPath.CIRCLE, scale: 10, fillColor: "#e8710a", fillOpacity: 1, strokeColor: "#fff", strokeWeight: 3 } });
+    selMarker.addListener("dragend", e => { if (e && e.latLng) moveSel(e.latLng.lat(), e.latLng.lng()); });
   }
   selMarker.setPosition(here);
   $("sel").hidden = false;
   $("selAddr").textContent = known || "住所を取得中";
   $("selFix").textContent = sel.near ? "訂正を編集" : "住所を訂正";
   renderSelNote();
+  syncNudgePad();
   if (known) return;
   const a = await reverseGeocode(lat, lng);
   if (seq !== selSeq) return;   // 取得中に選び直された・閉じられた
   sel.address = a;
   $("selAddr").textContent = a || "住所を取得できなかった";
+}
+// ---- 選んだ場所の微調整: 印のドラッグ、または右側の十字ボタン（1 回 NUDGE_PX 画素ぶん。寄るほど細かい）。中央の「戻」で、最初に選んだ場所へ ----
+// 動かしたら、位置は自分で決めた点なので「おおよそ」ではなくなる。住所は、動きが止まってから 1 回だけ引き直す（Google への問い合わせを節約）
+const NUDGE_PX = 4, MOVE_LOOKUP_MS = 700;
+function placeSel(lat, lng) {   // 選んだ場所の位置を変えたときの共通部分: 点・印・近くの訂正済みの有無
+  const here = { lat, lng };
+  sel.lat = lat; sel.lng = lng;
+  const hit = pins.map(p => ({ p, d: dist(here, p) })).filter(x => x.d <= 15).sort((a, b) => a.d - b.d)[0];
+  sel.near = hit ? hit.p : null;
+  if (selMarker) selMarker.setPosition(here);
+  $("selFix").textContent = sel.near ? "訂正を編集" : "住所を訂正";
+}
+function moveSel(lat, lng) {
+  if (!sel) return;
+  placeSel(lat, lng);
+  sel.approx = false;
+  sel.address = "";
+  renderSelNote();
+  $("selAddr").textContent = "住所を取得中";
+  const seq = ++selSeq;
+  clearTimeout(moveTimer);
+  moveTimer = setTimeout(async () => {
+    const a = await reverseGeocode(lat, lng);
+    if (seq !== selSeq) return;   // 待っている間に、また動かした・閉じた
+    sel.address = a;
+    $("selAddr").textContent = a || "住所を取得できなかった";
+  }, MOVE_LOOKUP_MS);
+}
+function nudgeSel(dx, dy) {   // dx: 右が +、dy: 下が +（北が上の地図）
+  if (!sel || !map) return;
+  const z = map.getZoom();
+  if (typeof z !== "number") return;
+  const cosLat = Math.cos(sel.lat * Math.PI / 180);
+  const mpp = 156543.03392 * cosLat / Math.pow(2, z);   // 1 画素あたりのメートル
+  moveSel(sel.lat - dy * NUDGE_PX * mpp / 111320, sel.lng + dx * NUDGE_PX * mpp / (111320 * cosLat));
+}
+function resetSel() {   // 最初に選んだ場所へ
+  if (!sel || !sel.origin) return;
+  const o = sel.origin;
+  if (sel.lat === o.lat && sel.lng === o.lng) return;   // まだ動かしていない
+  if (!o.known) { moveSel(o.lat, o.lng); return; }       // 長押しの点: 住所は引き直す
+  clearTimeout(moveTimer); selSeq++;                       // 検索の結果: 住所と「おおよそ」も、問い合わせなしでもとに戻す
+  placeSel(o.lat, o.lng);
+  sel.approx = o.approx;
+  sel.address = o.known;
+  renderSelNote();
+  $("selAddr").textContent = o.known;
+}
+function initNudgePad() {   // initMap から 1 回。地図の右側の中央に重ねる（レイアウトは動かさない）
+  const el = document.createElement("div");
+  el.id = "nudge";
+  el.hidden = true;
+  const add = (cls, label, title, fn) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = cls; b.textContent = label; b.title = title;
+    b.addEventListener("click", fn);
+    el.appendChild(b);
+  };
+  add("u", "▲", "北へ少し", () => nudgeSel(0, -1));
+  add("l", "◀", "西へ少し", () => nudgeSel(-1, 0));
+  add("c", "戻", "最初に選んだ場所へ戻す", resetSel);
+  add("r", "▶", "東へ少し", () => nudgeSel(1, 0));
+  add("d", "▼", "南へ少し", () => nudgeSel(0, 1));
+  nudgePad = el;
+  map.controls[google.maps.ControlPosition.RIGHT_CENTER].push(el);
+  syncNudgePad();
 }
 $("selFix").onclick = () => {
   if (!sel) return;
@@ -584,6 +661,7 @@ function attachLongPress(el, cb, ms = 500, tol = 10) {
   const cancel = () => { clearTimeout(timer); timer = null; id = null; };
   el.addEventListener("pointerdown", e => {
     if (e.pointerType === "mouse") return;   // マウスは右クリック（contextmenu）で
+    if (e.target && e.target.closest && e.target.closest("button, a")) return;   // 地図の上のボタン（十字・切り替え・ズーム）やリンクは対象外
     if (!e.isPrimary || timer) { cancel(); return; }   // 2本目の指 = ピンチ（1本目がドラッグで取り消された後でも見分ける）
     id = e.pointerId; x0 = e.clientX; y0 = e.clientY;
     timer = setTimeout(() => { timer = null; cb(x0, y0); }, ms);
@@ -621,6 +699,12 @@ function onDocClickCapture(e) {
   if (e.isTrusted === false || Date.now() >= swallowClickUntil) return;
   e.preventDefault(); e.stopPropagation();
 }
+const SEL_GRAB_PX = 28;   // 印のまわり、指の太さぶん
+function selMarkerAt(px, py) {   // 地図の左上からの画面の座標が、選んだ場所の印のまわりか
+  if (!sel || !proj) return false;
+  const p = proj.fromLatLngToContainerPixel(new google.maps.LatLng(sel.lat, sel.lng));
+  return !!p && Math.hypot(p.x - px, p.y - py) < SEL_GRAB_PX;
+}
 let proj = null, lastPickAt = 0;
 function setupLongPress() {
   const ov = new google.maps.OverlayView();   // 画面上の位置 → 座標の変換に使う
@@ -631,6 +715,7 @@ function setupLongPress() {
   const pick = (cx, cy) => {
     if (!proj || Date.now() - lastPickAt < 1000) return;   // 長押しと contextmenu の二重発火を防ぐ
     const r = el.getBoundingClientRect();
+    if (selMarkerAt(cx - r.left, cy - r.top)) return;   // 選んだ場所の印のまわりは、つかんで動かすところ。選び直しにしない
     const ll = proj.fromContainerPixelToLatLng(new google.maps.Point(cx - r.left, cy - r.top));
     if (!ll) return;
     lastPickAt = Date.now();
@@ -640,7 +725,10 @@ function setupLongPress() {
   attachLongPress(el, pick);
   document.addEventListener("click", onDocClickCapture, true);
   attachTap(el, (x, y) => { const m = labelAt(x, y); if (m) { swallowNextClick(); m.onTap(); } });   // 文字（保存した訂正）のタップ → 訂正の窓
-  el.addEventListener("contextmenu", e => { e.preventDefault(); pick(e.clientX, e.clientY); });   // PCの右クリック・Androidの長押し
+  el.addEventListener("contextmenu", e => {
+    if (e.target && e.target.closest && e.target.closest("button, a")) return;   // ボタン・リンクの上の右クリックは、ふつうの操作のまま
+    e.preventDefault(); pick(e.clientX, e.clientY);
+  });   // PCの右クリック・Androidの長押し
 }
 
 // ---- search (住所検索: Geocoding API。長押しと同じ「選んだ場所」に載せる) ----
@@ -1084,6 +1172,7 @@ async function initMap() {
   map.addListener("zoom_changed", syncLabelZoom);
   syncLabelZoom();
   initBaseMap();   // 地図の種類（Google / 地理院）を、覚えている選択どおりに
+  initNudgePad();  // 選んだ場所の微調整の十字ボタン
   setupLongPress();   // 地図の新規ピンは長押しで（タップでは開かない）
   pins = await dbAll();
   renderMarkers();
