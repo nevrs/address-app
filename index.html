@@ -48,6 +48,8 @@
   #baseCtl button { font-size: 13px; padding: 6px 10px; background: rgba(255,255,255,.95); border: 1px solid #bbb; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
   #baseCtl .credit { display: inline-block; margin-top: 4px; padding: 2px 6px; background: rgba(255,255,255,.9); border-radius: 4px; font-size: 11px; color: #1a0dab; }   /* 地理院タイルの出典（地理院のときだけ） */
   #baseCtl .credit[hidden] { display: none; }
+  #baseCtl .zoomNote { display: block; margin-top: 4px; padding: 2px 6px; background: rgba(255,255,255,.9); border-radius: 4px; font-size: 11px; color: #444; }   /* 倍率（地理院のときだけ）。18 を超えたら「引き伸ばし」 */
+  #baseCtl .zoomNote[hidden] { display: none; }
   #usage.warn { background: #fff3cd; color: #8a5300; }
   #usage.hot, #usage.over { background: #fde7e9; color: #b3261e; font-weight: 700; }
   #syncBtn.busy { color: #888; }
@@ -977,22 +979,39 @@ $("importFile").onchange = async e => {
 $("locate").onclick = () => { if (me && map) { viewManual = false; map.setCenter(me); map.setZoom(18); } };
 
 // ---- base map: 国土地理院の地図（既定）/ Google の地図 ----
-// 地理院タイル（標準地図）を、Google 地図の「別の地図の種類」として差し込む（ImageMapType）。ピン・長押し・文字・現在地は、そのまま動く。
+// 地理院タイル（標準地図）を、Google 地図の「別の地図の種類」として差し込む（自前の MapType。18 を超える倍率は、18 のタイルを引き伸ばす）。ピン・長押し・文字・現在地は、そのまま動く。
 // 切り替えるだけで、Google の地図の部品は読み込んだまま（地図の読み込みの数は変わらない）。出典の表示が、地理院タイルの利用条件。
 const GSI_URL = "https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png";
-const GSI_MAX_ZOOM = 18;   // 標準地図のタイルは 18 まで（19 は存在しない）
+const GSI_NATIVE_ZOOM = 18;   // 標準地図のタイルは 18 まで（19 は存在しない。実測で 404）
+const GSI_MAX_ZOOM = 21;      // 18 のタイルを引き伸ばして、ここまで寄れる（正確な場所を指すため。細かい絵は出ない）
 function gsiTileUrl(x, y, z) {
   const n = Math.pow(2, z);
   if (!(y >= 0 && y < n)) return null;   // 地図の上下の外
   const wx = ((x % n) + n) % n;           // 経度は一周する
   return GSI_URL.replace("{z}", z).replace("{x}", wx).replace("{y}", y);
 }
-function gsiMapType() {
-  return new google.maps.ImageMapType({
+function gsiTile(x, y, z, doc) {   // 1 枚分の表示（256 px 四方）。18 を超えたら、18 のタイルの一部を引き伸ばして使う
+  const div = doc.createElement("div");
+  div.style.width = "256px";
+  div.style.height = "256px";
+  const n0 = Math.pow(2, z);
+  if (!(y >= 0 && y < n0)) return div;           // 地図の上下の外は空
+  const wx = ((x % n0) + n0) % n0;                // 経度は一周する
+  const k = Math.max(0, z - GSI_NATIVE_ZOOM), n = Math.pow(2, k);   // 引き伸ばす倍数（18 以下なら 1）
+  const zz = Math.min(z, GSI_NATIVE_ZOOM);
+  const url = gsiTileUrl(Math.floor(wx / n), Math.floor(y / n), zz);
+  div.style.backgroundImage = "url(" + url + ")";
+  div.style.backgroundSize = (256 * n) + "px " + (256 * n) + "px";
+  div.style.backgroundPosition = (-(wx % n) * 256) + "px " + (-(y % n) * 256) + "px";   // 親のタイルの、自分の分の部分
+  return div;
+}
+function gsiMapType() {   // Google の「地図の種類」の形（tileSize / min・maxZoom / getTile）。ImageMapType は引き伸ばしができないので使わない
+  return {
     name: "地理院", alt: "国土地理院 標準地図", tileSize: new google.maps.Size(256, 256),
     minZoom: 5, maxZoom: GSI_MAX_ZOOM,
-    getTileUrl: (c, z) => gsiTileUrl(c.x, c.y, z)
-  });
+    getTile: (coord, zoom, doc) => gsiTile(coord.x, coord.y, zoom, doc),
+    releaseTile: () => {}
+  };
 }
 let useGsi = true, baseCtl = null;
 function makeBaseControl() {   // 地図の右上に重ねる: 切り替えボタンと、地理院のときだけ出す出典
@@ -1006,15 +1025,28 @@ function makeBaseControl() {   // 地図の右上に重ねる: 切り替えボ�
   credit.href = "https://maps.gsi.go.jp/development/ichiran.html";
   credit.target = "_blank";
   credit.rel = "noopener noreferrer";   // このアプリの URL を、参照元として先方に送らない
+  const zoomNote = document.createElement("span");
+  zoomNote.className = "zoomNote";
   el.appendChild(btn);
+  el.appendChild(zoomNote);
   el.appendChild(credit);
-  return { el, btn, credit };
+  return { el, btn, credit, zoomNote };
+}
+function zoomNoteText(z) {   // 倍率の表示。18 を超えたら、タイルの引き伸ばしだと分かるように
+  return "倍率 " + z + (z > GSI_NATIVE_ZOOM ? "・引き伸ばし" : "");
+}
+function renderZoomNote() {
+  if (!baseCtl) return;
+  const z = map.getZoom();
+  baseCtl.zoomNote.hidden = !useGsi || typeof z !== "number";
+  baseCtl.zoomNote.textContent = typeof z === "number" ? zoomNoteText(z) : "";
 }
 function applyBaseMap() {
   map.setMapTypeId(useGsi ? "gsi" : "roadmap");
   if (baseCtl) {
     baseCtl.btn.textContent = useGsi ? "Google に戻す" : "地理院で見る";
     baseCtl.credit.hidden = !useGsi;
+    renderZoomNote();
   }
 }
 function setBaseMap(gsi) {   // 選んだ地図は、この端末に覚える（保存できなくても、その場の切り替えは効く）。既定は地理院なので、Google を選んだときだけ "google" と明示して覚える
@@ -1029,6 +1061,7 @@ function initBaseMap() {   // initMap から 1 回。既定は地理院（本人
   map.mapTypes.set("gsi", gsiMapType());
   baseCtl = makeBaseControl();
   baseCtl.btn.addEventListener("click", () => setBaseMap(!useGsi));
+  map.addListener("zoom_changed", renderZoomNote);
   map.controls[google.maps.ControlPosition.TOP_RIGHT].push(baseCtl.el);
   applyBaseMap();
 }
