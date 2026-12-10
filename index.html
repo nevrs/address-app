@@ -56,6 +56,11 @@
   #nudge .u { grid-area: 1 / 2; } #nudge .l { grid-area: 2 / 1; } #nudge .c { grid-area: 2 / 2; font-size: 14px; } #nudge .r { grid-area: 2 / 3; } #nudge .d { grid-area: 3 / 2; }
   #usage.warn { background: #fff3cd; color: #8a5300; }
   #usage.hot, #usage.over { background: #fde7e9; color: #b3261e; font-weight: 700; }
+  #undo { position: fixed; left: 14px; right: 14px; bottom: calc(env(safe-area-inset-bottom) + 190px); z-index: 11; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border-radius: 10px; background: rgba(32,33,36,.94); color: #fff; font-size: 14px; }   /* 位置を動かしたあと、10 秒だけ「元に戻す」 */
+  #undo[hidden] { display: none; }
+  #undo button { touch-action: manipulation; flex: none; padding: 6px 12px; font-size: 14px; color: #1a73e8; background: #fff; border: none; border-radius: 8px; }
+  .pinLabel.grab .box { border-width: 2px; box-shadow: 0 3px 10px rgba(0,0,0,.5); }   /* つかんでいる文字 */
+  .pinLabel.grab .dot { transform: scale(1.6); }
   #syncBtn.busy { color: #888; }
   #syncBtn.ok { border-color: #2e7d32; }
   #syncBtn.err { color: #b3261e; border-color: #b3261e; }
@@ -95,6 +100,7 @@
 </div>
 <div id="nearby"></div>
 <div id="toast" hidden role="status"></div>
+<div id="undo" hidden><span id="undoText"></span><button id="undoBtn" type="button">元に戻す</button></div>
 <div id="bar">
   <div class="barRow">
     <button id="locate" class="primary">現在地</button>
@@ -390,7 +396,7 @@ function onPosErr(e) {
 // ---- pin labels: 保存した訂正は、赤いピンではなく、直した住所とメモを「文字」にして、その地点に置く ----
 // 文字の下に小さな点があり、点が正確な地点。引いた地図（LABEL_MIN_ZOOM 未満）では、文字が重なるので点だけにする。
 // 置く層は overlayLayer（印の層より下）。現在地の青い点・選んだ場所のオレンジの印を、文字が覆わない。
-// この層はクリックを受けないので、タップは座標で判定する（attachTap → labelAt → hit）。長押し・ドラッグ・ピンチは、文字の上からでも地図にそのまま通る。
+// この層はクリックを受けないので、操作は座標で判定する（attachTap / attachDrag → labelAt → hit）。ダブルタップで中身、押して動かすと位置。文字の外の操作（地図を動かす・ピンチ・長押し）は、これまでどおり地図に通る。
 function pinLabelEl(pin) {   // textContent だけを使う（メモや住所を HTML として解釈しない）。子は [箱, 点] の順
   const root = document.createElement("div");
   root.className = "pinLabel";
@@ -416,7 +422,7 @@ let PinLabel = null;
 function pinLabelClass() {   // google.maps が読み込まれてから作る（OverlayView を継承するため）
   if (PinLabel) return PinLabel;
   PinLabel = class extends google.maps.OverlayView {
-    constructor(pin, onTap) { super(); this.pin = pin; this.onTap = onTap; this.el = null; }
+    constructor(pin, onTap) { super(); this.pin = pin; this.onTap = onTap; this.el = null; this.preview = null; }
     onAdd() {
       this.el = pinLabelEl(this.pin);
       this.getPanes().overlayLayer.appendChild(this.el);
@@ -424,12 +430,15 @@ function pinLabelClass() {   // google.maps が読み込まれてから作る（
     draw() {
       const proj = this.getProjection();
       if (!proj || !this.el) return;
-      const pt = proj.fromLatLngToDivPixel(new google.maps.LatLng(this.pin.lat, this.pin.lng));
+      const at = this.preview || this.pin;   // ドラッグの最中は、仮の位置
+      const pt = proj.fromLatLngToDivPixel(new google.maps.LatLng(at.lat, at.lng));
       if (!pt) return;
       this.el.style.left = pt.x + "px";
       this.el.style.top = pt.y + "px";
     }
     onRemove() { if (this.el) { this.el.remove(); this.el = null; } }
+    setPreview(lat, lng) { this.preview = lat === null ? null : { lat, lng }; this.draw(); }   // ドラッグ中の仮の位置（null で元に戻す）
+    setGrab(on) { if (this.el) this.el.className = on ? "pinLabel grab" : "pinLabel"; }         // つかんだ見た目
     hit(x, y) {   // 画面の座標（clientX, clientY）が、この文字の箱の上か、点のまわり（指の太さぶん）か
       if (!this.el) return false;
       const [box, dot] = this.el.children;
@@ -462,6 +471,31 @@ function renderMarkers() {
   }
   renderNearby();
 }
+// ---- label move: 動かした位置の保存と、元に戻す ----
+let undoTimer = null;
+function showUndo(text, fn) {   // 画面の下に、10 秒だけ「元に戻す」を出す
+  $("undoText").textContent = text;
+  $("undo").hidden = false;
+  $("undoBtn").onclick = () => { clearTimeout(undoTimer); $("undo").hidden = true; fn(); };
+  clearTimeout(undoTimer);
+  undoTimer = setTimeout(() => { $("undo").hidden = true; }, 10000);
+}
+async function savePinPos(id, lat, lng) {   // 位置だけを書き換えて保存する。更新時刻が新しくなるので、同期でほかの端末にも広がる
+  const pin = pins.find(p => p.id === id);
+  if (!pin || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  const before = { lat: pin.lat, lng: pin.lng };
+  await dbPut({ ...pin, lat, lng, updatedAt: new Date().toISOString() });
+  pins = await dbAll();
+  renderMarkers();
+  sync();
+  return before;
+}
+async function moveLabelPin(id, lat, lng) {
+  const before = await savePinPos(id, lat, lng);
+  if (!before) return;
+  showUndo("位置を動かした", () => { savePinPos(id, before.lat, before.lng).catch(() => showToast("元に戻せなかった")); });
+}
+// ---- end label move ----
 function renderNearby() {
   const box = $("nearby");
   if (!me) { box.innerHTML = ""; return; }
@@ -705,6 +739,94 @@ function selMarkerAt(px, py) {   // 地図の左上からの画面の座標が�
   const p = proj.fromLatLngToContainerPixel(new google.maps.LatLng(sel.lat, sel.lng));
   return !!p && Math.hypot(p.x - px, p.y - py) < SEL_GRAB_PX;
 }
+// ---- 保存した訂正（地図の上の文字）の操作 ----
+// ダブルタップ（350 ms 以内に同じ文字を 2 回）で、中身（住所・状態・メモの窓）。押して動かす（10 px 超）と、その訂正の位置を動かす（離したとき保存。10 秒だけ「元に戻す」）。
+// 1 回のタップだけでは、何も起きない。文字をつかんでいる間は、地図のドラッグとダブルタップ拡大を止める（タップなら、離して 450 ms あとに戻す。2 回目のタップが間に合うように。ドラッグなら、離してすぐ戻す）。
+// つかめるのは、文字が出ている倍率（LABEL_MIN_ZOOM 以上）だけ。引いた地図の点は、地図の操作の邪魔をしない（10 px が、実際には 20 m 以上になるため）。
+// 選んだ場所のオレンジの印の上は、つかまない（印をつかんで動かす場所。重なった保存済みの訂正まで動いてしまうため）。
+const DOUBLE_TAP_MS = 350, DRAG_TOL = 10, GESTURE_RELEASE_MS = 450, DRAG_WATCHDOG_MS = 8000;
+let lastLabelTap = null, gestureTimer = null, dragging = null, dragWatchdog = null;
+function holdMapGestures(on) {
+  clearTimeout(gestureTimer);
+  if (!map || !map.setOptions) return;
+  // Google の資料では draggable / disableDoubleClickZoom は非推奨で、gestureHandling: "none" を使う。古い指定も併せて入れる（どちらかが効けばよい）。戻す値は、地図を作るときの既定（auto）
+  map.setOptions(on ? { gestureHandling: "none", draggable: false, disableDoubleClickZoom: true } : { gestureHandling: "auto", draggable: true, disableDoubleClickZoom: false });
+}
+function releaseMapGesturesSoon(ms) { clearTimeout(gestureTimer); gestureTimer = setTimeout(() => holdMapGestures(false), ms); }
+function labelsLive() {   // 文字が出ている倍率か
+  const z = map && map.getZoom && map.getZoom();
+  return typeof z === "number" && z >= LABEL_MIN_ZOOM;
+}
+function onSelMarker(cx, cy) {   // 画面の座標（clientX/Y）が、選んだ場所の印のまわりか
+  const r = $("map").getBoundingClientRect();
+  return selMarkerAt(cx - r.left, cy - r.top);
+}
+function labelTapped(x, y) {   // attachTap から。1 回目は覚えるだけ。同じ文字をもう 1 回で、訂正の窓
+  if (!labelsLive() || onSelMarker(x, y)) { lastLabelTap = null; return; }
+  const m = labelAt(x, y);
+  if (!m) { lastLabelTap = null; return; }
+  const now = Date.now();
+  if (lastLabelTap && lastLabelTap.id === m.pin.id && now - lastLabelTap.t < DOUBLE_TAP_MS) {
+    lastLabelTap = null;
+    swallowNextClick();   // 窓が開いたあとの click が、窓の部品（削除ボタンなど）に当たらないように
+    m.onTap();
+    return;
+  }
+  lastLabelTap = { id: m.pin.id, t: now };
+}
+function abortDrag() {   // つかんだのをやめる（保存しない）。仮の位置を戻し、地図の操作を返す
+  clearTimeout(dragWatchdog);
+  if (!dragging) return;
+  dragging.m.setPreview(null);
+  dragging.m.setGrab(false);
+  dragging = null;
+  holdMapGestures(false);
+}
+function armDragWatchdog() { clearTimeout(dragWatchdog); dragWatchdog = setTimeout(abortDrag, DRAG_WATCHDOG_MS); }   // 離した合図が届かなかったときの最後の砦: 8 秒、何も動かなければ解除
+function endDrag(e) {   // 指（マウス）を離した
+  const d = dragging;
+  if (!d || e.pointerId !== d.id) return;
+  clearTimeout(dragWatchdog);
+  dragging = null;
+  d.m.setGrab(false);
+  if (!d.moved) { releaseMapGesturesSoon(GESTURE_RELEASE_MS); return; }   // タップ。2 回目のタップを待つ
+  holdMapGestures(false);
+  if (d.lat === null) { d.m.setPreview(null); return; }
+  moveLabelPin(d.m.pin.id, d.lat, d.lng).catch(() => { d.m.setPreview(null); showToast("位置を保存できなかった"); });
+}
+function attachDrag(el) {
+  el.addEventListener("pointerdown", e => {
+    if (dragging) abortDrag();   // 前の押しが終わっていなかった（離した合図が届かなかった）なら、まず解除。2 本目の指（ピンチ）もここで取り消す
+    if (!e.isPrimary || e.button > 0 || e.ctrlKey) return;   // 右ボタン・Ctrl+クリックは、ドラッグではない
+    if (e.target && e.target.closest && e.target.closest("button, a")) return;   // 地図の上のボタン・リンク
+    if (!labelsLive() || onSelMarker(e.clientX, e.clientY)) return;
+    const m = labelAt(e.clientX, e.clientY);
+    if (!m || !proj) return;
+    const start = proj.fromLatLngToContainerPixel(new google.maps.LatLng(m.pin.lat, m.pin.lng));
+    if (!start) return;
+    dragging = { m, id: e.pointerId, x0: e.clientX, y0: e.clientY, sx: start.x, sy: start.y, moved: false, lat: null, lng: null };
+    holdMapGestures(true);
+    m.setGrab(true);
+    armDragWatchdog();
+  }, true);
+  el.addEventListener("pointermove", e => {
+    const d = dragging;
+    if (!d || e.pointerId !== d.id) return;
+    armDragWatchdog();
+    const dx = e.clientX - d.x0, dy = e.clientY - d.y0;
+    if (!d.moved && Math.hypot(dx, dy) <= DRAG_TOL) return;   // 手のぶれは、動かしたことにしない
+    d.moved = true;
+    const ll = proj.fromContainerPixelToLatLng(new google.maps.Point(d.sx + dx, d.sy + dy));   // つかんだ点からの相対で動かす（文字が指に跳ばない）
+    if (ll) { d.lat = ll.lat(); d.lng = ll.lng(); d.m.setPreview(d.lat, d.lng); }
+  }, true);
+  el.addEventListener("pointerup", endDrag, true);
+  el.addEventListener("pointercancel", abortDrag, true);
+  // 地図の外で離した・アプリが切り替わった、などで、地図の上に合図が届かなくても、地図が止まったままにならない
+  window.addEventListener("pointerup", endDrag, true);
+  window.addEventListener("pointercancel", abortDrag, true);
+  window.addEventListener("blur", abortDrag);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) abortDrag(); });
+}
 let proj = null, lastPickAt = 0;
 function setupLongPress() {
   const ov = new google.maps.OverlayView();   // 画面上の位置 → 座標の変換に使う
@@ -714,6 +836,7 @@ function setupLongPress() {
   const el = $("map");
   const pick = (cx, cy) => {
     if (!proj || Date.now() - lastPickAt < 1000) return;   // 長押しと contextmenu の二重発火を防ぐ
+    if (labelsLive() && labelAt(cx, cy)) return;   // 保存した訂正の文字の上は、つかんで動かすところ（長押しで点を選ばない）。引いた地図（点だけ）では、点の近くでも選べる
     const r = el.getBoundingClientRect();
     if (selMarkerAt(cx - r.left, cy - r.top)) return;   // 選んだ場所の印のまわりは、つかんで動かすところ。選び直しにしない
     const ll = proj.fromContainerPixelToLatLng(new google.maps.Point(cx - r.left, cy - r.top));
@@ -724,7 +847,8 @@ function setupLongPress() {
   };
   attachLongPress(el, pick);
   document.addEventListener("click", onDocClickCapture, true);
-  attachTap(el, (x, y) => { const m = labelAt(x, y); if (m) { swallowNextClick(); m.onTap(); } });   // 文字（保存した訂正）のタップ → 訂正の窓
+  attachTap(el, labelTapped);   // 文字（保存した訂正）のダブルタップ → 訂正の窓
+  attachDrag(el);               // 文字を押して動かす → 位置の微調整
   el.addEventListener("contextmenu", e => {
     if (e.target && e.target.closest && e.target.closest("button, a")) return;   // ボタン・リンクの上の右クリックは、ふつうの操作のまま
     e.preventDefault(); pick(e.clientX, e.clientY);
