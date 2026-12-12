@@ -77,9 +77,6 @@
   #syncBtn.err { color: #b3261e; border-color: #b3261e; }
   button { font-size: 16px; padding: 10px 14px; border: 1px solid #bbb; border-radius: 10px; background: #f7f7f7; }
   button.primary { background: #1a73e8; color: #fff; border-color: #1a73e8; }
-  #nearby { max-height: 22vh; overflow-y: auto; background: #fff; }
-  #nearby div { padding: 10px 14px; border-top: 1px solid #eee; font-size: 15px; }
-  #nearby .d { color: #666; font-size: 13px; }
   dialog { border: none; border-radius: 14px; width: min(92vw, 420px); padding: 18px; }
   dialog::backdrop { background: rgba(0,0,0,.35); }
   dialog label { display: block; font-size: 13px; color: #555; margin: 12px 0 4px; }
@@ -109,7 +106,6 @@
     <button id="selClose">閉じる</button>
   </div>
 </div>
-<div id="nearby"></div>
 <div id="toast" hidden role="status"></div>
 <div id="cross" hidden></div>
 <div id="pickbar" hidden><span id="pickText"></span><button id="pickMove" type="button" title="動かす">移</button><button id="pickClose" type="button" title="選びを解く">✕</button><button id="pickOk" type="button" hidden>決定</button><button id="pickCancel" type="button" hidden>やめる</button></div>
@@ -177,7 +173,7 @@
     <option value="表記違い">表記違い</option>
     <option value="住所なし">住所なし</option>
     <option value="確認済み">確認済み</option>
-    <option value="その他">その他</option>
+    <option value="メモ">メモ</option>
   </select>
   <label>メモ</label>
   <textarea id="fMemo" rows="3"></textarea>
@@ -286,6 +282,19 @@ function shortAddress(a, comps) {
   const home = (localStorage.getItem("homeArea") || "").normalize("NFKC").trim();
   return home && area === home ? rest : area + " " + rest;
 }
+// 訂正の窓の「正しい住所」の初期値: Google が返した住所（候補）のうち、番地と枝番だけ（町名は入れない。例 123-4）。取れなければ空。
+// 見出しと同じ読み方（shortAddress）で町名・番地を切り、その番地の部分だけを取る。日本の形でなければ何も入れない
+function lotNumber(a, comps) {
+  const full = (a || "").normalize("NFKC").trim();
+  const s = shortAddress(a, comps);
+  if (!full || s === full) return "";
+  for (const m of s.split(" ").pop().matchAll(NUM_RE)) {
+    if (!m[0]) continue;
+    // 丁目で終わる（番地がない）・「16号」だけ（国道の番号）は、番地ではない
+    return /丁目$/.test(m[0]) || /^\d+号$/.test(m[0]) ? "" : m[0];
+  }
+  return "";
+}
 function setAddr(text, near) {   // 見出しの住所。「付近」は別の欄に出す（長い住所の「…」で隠れないように）
   $("addr").textContent = text;
   $("addrNear").textContent = near ? "付近" : "";
@@ -388,7 +397,6 @@ function onPos(p) {
     }
   }
   $("sub").textContent = "GPS精度 ±" + Math.round(me.acc) + "m";
-  renderNearby();
   const now = Date.now();
   const moved = !lastGeocodePos || dist(me, lastGeocodePos) > 10;
   if (geocoder && moved && now - lastGeocodeAt > 5000) {
@@ -486,7 +494,6 @@ function renderMarkers() {
     const m2 = markers.get(picked.id);
     if (m2) { picked.m = m2; m2.setPicked(true); } else clearPick();
   }
-  renderNearby();
 }
 // ---- label move: 動かした位置の保存と、元に戻す ----
 let undoTimer = null;
@@ -513,26 +520,13 @@ async function moveLabelPin(id, lat, lng) {
   showUndo("位置を動かした", () => { savePinPos(id, before.lat, before.lng).catch(() => showToast("元に戻せなかった")); });
 }
 // ---- end label move ----
-function renderNearby() {
-  const box = $("nearby");
-  if (!me) { box.innerHTML = ""; return; }
-  const near = pins.map(p => ({ p, d: dist(me, p) })).filter(x => x.d <= 200).sort((a, b) => a.d - b.d);
-  box.innerHTML = near.map(x =>
-    `<div data-id="${escapeHtml(x.p.id)}">${escapeHtml(displayAddress(x.p))} <span class="d">${Math.round(x.d)}m ${escapeHtml(x.p.memo || "")}</span></div>`
-  ).join("");
-  for (const el of box.children) {
-    el.onclick = () => {
-      const pin = pins.find(p => String(p.id) === el.dataset.id);
-      if (moving) return;   // 移動モードの間は、地図を寄せない（十字を合わせた場所が変わるため）
-      if (pin) { if (map) { viewManual = true; map.setCenter(pin); } openPin(pin); }
-    };
-  }
-}
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
+// 自分が直した住所だけ。Google の答えは保存しないので、ここには使わない。
+// 状態の「その他」は「メモ」に名前を変えた。保存済みの分は、保存し直すまで、ここと訂正の窓で読み替える
 function displayAddress(pin) {
-  return pin.address || pin.status;   // 自分が直した住所だけ。Google の答えは保存しないので、ここには使わない
+  return pin.address || (pin.status === "その他" ? "メモ" : pin.status);
 }
 // 以前の版が保存していた Google の答え（candidate / candidateAt）を取り除く。変更がなければ同じ物を返す
 function stripGoogle(p) {
@@ -540,10 +534,19 @@ function stripGoogle(p) {
   const { candidate, candidateAt, ...rest } = p;
   return rest;
 }
+const DEFAULT_STATUS = "メモ";   // 新しい訂正の状態の初期値（以前の「その他」）
+function setStatus(s) {   // 選択肢にない値（古い名前の「その他」・空・知らない値）は、初期値の「メモ」にする
+  $("fStatus").value = [...$("fStatus").options].some(o => o.value === s) ? s : DEFAULT_STATUS;
+}
+let addrTouched = false;   // 「正しい住所」を利用者が触ったか。触ったあとに、遅れて届く候補で上書きしない
+$("fAddr").addEventListener("input", () => { addrTouched = true; });
+$("fStatus").addEventListener("change", () => {   // 「住所なし」なのに、初期値の番地が残って保存されないように（自分で打った住所は残す）
+  if ($("fStatus").value === "住所なし" && !addrTouched) { $("fAddr").value = ""; addrTouched = true; }
+});
 async function openPin(pin) {
   editing = { id: pin.id, lat: pin.lat, lng: pin.lng };
   $("fAddr").value = pin.address || "";
-  $("fStatus").value = pin.status || "表記違い";
+  setStatus(pin.status);
   $("fMemo").value = pin.memo || "";
   $("pinDelete").style.display = "";
   $("cand").textContent = "住所候補を取得中";
@@ -555,7 +558,9 @@ async function openPin(pin) {
 }
 async function openNewPin(lat, lng, known) {   // known: 選択時に取得済みの住所（あれば再取得しない）
   editing = { id: null, lat, lng };
-  $("fAddr").value = ""; $("fStatus").value = "表記違い"; $("fMemo").value = "";
+  addrTouched = false;
+  $("fAddr").value = known ? lotNumber(known) : "";   // 候補の番地と枝番を、初期値に入れておく（直してから保存できる）
+  setStatus(DEFAULT_STATUS); $("fMemo").value = "";
   $("pinDelete").style.display = "none";
   $("cand").textContent = known ? "候補: " + known : "住所候補を取得中";
   $("pinDlg").showModal();
@@ -564,6 +569,7 @@ async function openNewPin(lat, lng, known) {   // known: 選択時に取得済�
   const a = await reverseGeocode(lat, lng);
   if (editing !== target) return;
   $("cand").textContent = a ? "候補: " + a : "候補なし";   // 画面に出すだけ。保存しない
+  if (a && !addrTouched && !$("fAddr").value) $("fAddr").value = lotNumber(a);   // 遅れて届いた候補も、まだ触っていなければ初期値に
 }
 $("pinCancel").onclick = () => $("pinDlg").close();
 $("pinSave").onclick = async () => {
@@ -931,7 +937,7 @@ function bingUrl(lat, lng) {
 function yahooUrl(lat, lng) {
   return "https://map.yahoo.co.jp/maps?lat=" + lat.toFixed(6) + "&lon=" + lng.toFixed(6) + "&z=21&mode=map&type=scroll";
 }
-// 地図を手で動かしている（ドラッグ・検索・近くの一覧から選択）あいだ true。「現在地」ボタンか最初の位置取得で false に戻る。
+// 地図を手で動かしている（ドラッグ・検索から選択）あいだ true。「現在地」ボタンか最初の位置取得で false に戻る。
 // 歩いているだけなら false のまま（現在地を開く）。手で動かしたあとは、いま見ている地図の中心を開く。
 let viewManual = false;
 function mapCenter() {
@@ -953,11 +959,18 @@ function addressToCopy() {
     // 検索したとき: 位置がおおよそなら、出てきた住所には番地がない。入れた文字のほうが、指定した住所に近い
     if (sel.query) return sel.approx || !sel.address ? sel.query : sel.address;
     const near = sel.near && pins.find(p => p.id === sel.near.id);   // 選んだあとの同期で変わった・消えたときに備えて引き直す（selFix と同じ）
-    return (near && near.address) || sel.address || "";   // 長押し: 近くに訂正済みがあれば、自分が直した住所を先に
+    return near && near.address ? withTown(near.address, sel.address) : sel.address || "";   // 長押し: 近くに訂正済みがあれば、自分が直した住所を先に
   }
   if (viewManual) return "";   // 手で動かした地図の中心は、住所が分からない（現在地の住所を入れると別の場所になる）
   // 現在地の住所は、それを引いた場所から 30 m 以内のときだけ。逆引きが失敗したまま歩いたあとに、前の場所の住所を渡さない
   return curAddr && me && curAddrPos && dist(me, curAddrPos) <= 30 ? curAddr : "";
+}
+// 自分が直した住所が番地だけ（例 123-4）のとき、Google の答え（選んだ場所の住所）の町名までを前に付ける。ゼンリンなどの検索欄は、番地だけでは探せない。
+// 番地のあとに続く部分が Google の答えの番地と合わないとき・答えがないときは、自分が直した住所のまま
+function withTown(mine, googleFull) {
+  const m = normalizeForCopy(mine), g = normalizeForCopy(googleFull), lot = lotNumber(googleFull);
+  if (!m || !g || !lot || !/^[\d丁目番地号\-の]+$/.test(m) || !g.endsWith(lot)) return mine;
+  return g.slice(0, g.length - lot.length) + m;
 }
 function normalizeForCopy(s) {   // 検索欄で使う形: 全角の数字・記号を半角に、番地のハイフンの変種を - に
   return (s || "").normalize("NFKC").replace(/(\d)[−‐‑‒–—―ー](?=\d)/g, "$1-").replace(/\s+/g, " ").trim();
@@ -1119,7 +1132,7 @@ async function syncOnce(cfg) {
     }
     if (changed) {
       pins = await dbAll();
-      if (map) renderMarkers(); else renderNearby();
+      if (map) renderMarkers();
     }
     const text = JSON.stringify(merged, null, 2) + "\n";
     if (text === remoteText) return;
@@ -1202,7 +1215,7 @@ $("importFile").onchange = async e => {
   const { put, skipped } = importPlan(await dbAllRaw(), list);
   for (const pin of put) await dbPut(stripGoogle(pin));   // 古い書き出しに Google の答えが入っていても取り込まない
   pins = await dbAll();
-  if (map) renderMarkers(); else renderNearby();
+  if (map) renderMarkers();
   $("bkMsg").textContent = put.length + "件を取り込んだ。" + skipped.length +
     "件は見送り（端末の方が新しい・削除済み・形式が不正のどれか）";
   sync();
