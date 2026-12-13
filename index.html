@@ -925,7 +925,7 @@ $("searchForm").onsubmit = async e => {
 };
 $("q").addEventListener("input", () => { if (!$("q").value) $("results").textContent = ""; });
 
-// ---- 外の地図（Bing・Yahoo!マップを別のタブで開く。建物ごとの番号が出るのは Bing。Yahoo のブラウザ版は住所の見出しまで） ----
+// ---- 外の地図（Bing・Yahoo!マップを別のタブで開く。建物ごとの番号は、Bing と、番地で呼ぶ町の Yahoo のブラウザ版に出る。2026-12-13 に訂正） ----
 // Bing: 埋め込み（/maps/embed）は iPhone の Safari だと Bing 側のエラー（BM is not defined）で真っ白になるため使わない。
 //   目印（sp=point...）を付けると画面の下半分を覆う案内が開いて番号が隠れるので付けない。開いた地点が地図の中央になる。
 // Yahoo!マップ: 地図を表示する API（JavaScript マップ API など）は 2020-10-31 に終了している。URL で位置と倍率を渡して開くだけ
