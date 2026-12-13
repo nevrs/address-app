@@ -37,12 +37,18 @@
   #toast { position: fixed; left: 14px; right: 14px; bottom: calc(env(safe-area-inset-bottom) + 200px); z-index: 10; padding: 10px 12px; border-radius: 10px; background: rgba(32,33,36,.92); color: #fff; font-size: 14px; line-height: 1.4; word-break: break-all; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; pointer-events: none; }   /* 重ねるだけ（レイアウトを動かさない）。住所の後ろ（番地）が見えるよう、3 行まで折り返す */
   #toast[hidden] { display: none; }
   /* 保存した訂正を地図に置く文字。.dot が正確な地点（幅 0 の土台の原点）で、文字の箱はその上 */
-  .pinLabel { position: absolute; width: 0; height: 0; pointer-events: none; }   /* クリックは受けない。ドラッグ・ピンチは地図にそのまま通る。タップは attachTap で座標から判定する */
+  .pinLabel { position: absolute; width: 0; height: 0; pointer-events: none; z-index: 1; }   /* クリックは受けない。ドラッグ・ピンチは地図にそのまま通る。タップは attachTap で座標から判定する */
   .pinLabel .dot { position: absolute; left: -5px; top: -5px; width: 10px; height: 10px; border-radius: 50%; background: #d93025; border: 2px solid #fff; box-shadow: 0 0 2px rgba(0,0,0,.55); }
   .pinLabel .box { position: absolute; left: 0; bottom: 8px; transform: translateX(-50%); width: max-content; max-width: 190px; padding: 4px 7px; border: 1px solid #d93025; border-radius: 6px; background: rgba(255,255,255,.95); color: #202124; font-size: 13px; line-height: 1.35; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
   .pinLabel .a { font-weight: 700; word-break: break-all; }
   .pinLabel .m { color: #555; font-size: 12px; white-space: pre-line; word-break: break-all; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }   /* メモは 2 行まで */
   #map.zoomedOut .pinLabel .box { display: none; }   /* 引いた地図では点だけ */
+  /* 見出しの住所（現在地の最寄り住所）を、Google が答えた住所の位置に置く。緑。.dot が住所の位置、文字の箱は点の下（保存した訂正の赤い箱は上なので、重ならない）。保存した訂正より奥 */
+  .hereLabel { position: absolute; width: 0; height: 0; pointer-events: none; z-index: 0; }
+  .hereLabel .dot { position: absolute; left: -7px; top: -7px; width: 14px; height: 14px; border-radius: 50%; background: #188038; border: 2px solid #fff; box-shadow: 0 0 2px rgba(0,0,0,.6); }
+  .hereLabel .box { position: absolute; left: 0; top: 10px; transform: translateX(-50%); width: max-content; max-width: 240px; padding: 4px 7px; border: 2px solid #188038; border-radius: 6px; background: rgba(255,255,255,.95); color: #202124; font-size: 13px; line-height: 1.35; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
+  .hereLabel .a { font-weight: 700; word-break: break-all; }
+  .hereLabel .m { color: #188038; font-size: 12px; }
   #usage { margin: 8px; padding: 3px 8px; border-radius: 6px; background: rgba(255,255,255,.92); color: #555; font-size: 12px; line-height: 1.4; box-shadow: 0 1px 3px rgba(0,0,0,.3); pointer-events: none; }   /* 地図の左上。Google への問い合わせの数え（目安） */
   #baseCtl { margin: 8px; text-align: right; }   /* 地図の右上。Google / 地理院の切り替え */
   #baseCtl button { touch-action: manipulation; font-size: 13px; padding: 6px 10px; background: rgba(255,255,255,.95); border: 1px solid #bbb; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
@@ -308,13 +314,16 @@ function pickCandidate(results) {
   }
   return results[0];
 }
-async function reverseGeocodeFull(lat, lng) {   // {address, comps}。comps は見出しの区・市町村名を構造から取るのに使う
+async function reverseGeocodeFull(lat, lng) {   // {address, comps, loc, locType}。comps は見出しの区・市町村名を構造から取るのに使う。loc は、答えの住所の位置（問い合わせた点ではない）。locType は ROOFTOP（建物の位置）など
   try {
     const { results } = await geocodeCounted({ location: { lat, lng }, language: "ja", region: "jp" });
     const hit = pickCandidate(results);
-    return hit ? { address: cleanAddr(hit.formatted_address), comps: hit.address_components || [] } : { address: "", comps: [] };
+    if (!hit) return { address: "", comps: [], loc: null, locType: "" };
+    const g = hit.geometry || {}, p = g.location;
+    const la = p && (typeof p.lat === "function" ? p.lat() : p.lat), lo = p && (typeof p.lng === "function" ? p.lng() : p.lng);
+    return { address: cleanAddr(hit.formatted_address), comps: hit.address_components || [], loc: Number.isFinite(la) && Number.isFinite(lo) ? { lat: la, lng: lo } : null, locType: g.location_type || "" };
   } catch (e) {
-    return { address: "", comps: [] };
+    return { address: "", comps: [], loc: null, locType: "" };
   }
 }
 async function reverseGeocode(lat, lng) {
@@ -397,6 +406,7 @@ function onPos(p) {
     }
   }
   $("sub").textContent = "GPS精度 ±" + Math.round(me.acc) + "m";
+  renderHere();   // 歩いたぶん、現在地からの距離と点線を更新する
   const now = Date.now();
   const moved = !lastGeocodePos || dist(me, lastGeocodePos) > 10;
   if (geocoder && moved && now - lastGeocodeAt > 5000) {
@@ -404,15 +414,95 @@ function onPos(p) {
     const accAsked = me.acc;   // 「付近」かどうかは、問い合わせた時点の精度で決める（返事が来るまでに変わりうる）
     const askedPos = { lat: me.lat, lng: me.lng };   // どこで引いた住所かを覚える（コピーするとき、いまの場所と離れていないか見る）
     reverseGeocodeFull(me.lat, me.lng).then(r => {
-      if (r.address) { curAddr = r.address; curAddrPos = askedPos; setAddr(shortAddress(r.address, r.comps), accAsked > 25); }
+      if (r.address) {
+        curAddr = r.address; curAddrPos = askedPos;
+        const text = shortAddress(r.address, r.comps);
+        setAddr(text, accAsked > 25);
+        showHere(r.loc || askedPos, text, accAsked > 25, !r.loc || r.locType !== "ROOFTOP");   // 住所の位置が取れないときは、引いた場所に置く（おおよそ扱い）
+      }
     });
   }
 }
 function onPosErr(e) {
   curAddr = ""; lastGeocodePos = null;   // 見出しが「位置を取得できない」の間は、前の住所をコピーに使わない。位置が戻ったら、動かなくても住所を引き直す
+  clearHere();   // 地図の上の住所も、見出しと同じく外す
   setAddr("位置を取得できない");
   $("sub").textContent = e.message || "";
 }
+
+// ---- here: 見出しの住所（現在地の最寄り住所）を、地図の上にも出す ----
+// 見出しの住所が、地図のどの点の住所かが分かるように、次の 3 つを地図に出す:
+//   ① 住所の文字（緑の箱。見出しと同じ文字）、② 現在地（青い点。これまでどおり）、③ その住所の位置（緑の点）
+// ③ は、Google が答えた住所の位置（geometry.location）。問い合わせた点（現在地）ではなく、「Google はこの住所をここにあると言っている」という点。
+// 現在地から③へ細い点線を引き、箱には現在地からの距離を出す。位置が建物の位置（ROOFTOP）でないときは「位置はおおよそ」。
+// 画面の中だけ（保存しない・問い合わせを増やさない。見出しと同じ答えを使う）。見出しの住所が変わる・取れなくなるのと同じ所で、更新・外す
+let hereInfo = null, hereLabel = null, hereLine = null, HereLabel = null;   // hereInfo: { pos, text, near, approx }
+function hereLabelClass() {   // google.maps が読み込まれてから作る（OverlayView を継承するため）
+  if (HereLabel) return HereLabel;
+  HereLabel = class extends google.maps.OverlayView {
+    constructor() { super(); this.pos = null; this.text = ""; this.sub = ""; this.el = null; }
+    onAdd() {   // 本物の Google 地図では setMap のあとで（非同期に）呼ばれる。その前に set された内容も、ここで入れる
+      const root = document.createElement("div");
+      root.className = "hereLabel";
+      const box = document.createElement("div");
+      box.className = "box";
+      this.aEl = document.createElement("div");
+      this.aEl.className = "a";
+      this.mEl = document.createElement("div");
+      this.mEl.className = "m";
+      box.appendChild(this.aEl);
+      box.appendChild(this.mEl);
+      const dot = document.createElement("div");
+      dot.className = "dot";
+      root.appendChild(box);
+      root.appendChild(dot);
+      this.el = root;
+      this.fill();
+      this.getPanes().overlayLayer.appendChild(root);
+    }
+    fill() {   // textContent だけを使う
+      if (!this.el) return;
+      this.aEl.textContent = this.text;
+      this.mEl.textContent = this.sub;
+      this.mEl.style.display = this.sub ? "" : "none";
+    }
+    draw() {
+      const proj = this.getProjection();
+      if (!proj || !this.el || !this.pos) return;
+      const pt = proj.fromLatLngToDivPixel(new google.maps.LatLng(this.pos.lat, this.pos.lng));
+      if (!pt) return;
+      this.el.style.left = pt.x + "px";
+      this.el.style.top = pt.y + "px";
+    }
+    onRemove() { if (this.el) { this.el.remove(); this.el = null; } }
+    set(pos, text, sub) { this.pos = pos; this.text = text; this.sub = sub; this.fill(); this.draw(); }
+  };
+  return HereLabel;
+}
+function hereSub(info) {   // 箱の 2 行目: 現在地からの距離・付近・おおよそ
+  const parts = [];
+  if (me) parts.push("現在地から " + Math.round(dist(me, info.pos)) + " m");
+  if (info.near) parts.push("付近");   // GPS の精度が悪いとき（見出しの「付近」と同じ）
+  if (info.approx) parts.push("位置はおおよそ");
+  return parts.join("・");
+}
+function renderHere() {
+  if (!map || !hereInfo) return;
+  if (!hereLabel) { hereLabel = new (hereLabelClass())(); hereLabel.setMap(map); }
+  hereLabel.set(hereInfo.pos, hereInfo.text, hereSub(hereInfo));
+  if (!me) { if (hereLine) { hereLine.setMap(null); hereLine = null; } return; }
+  const path = [{ lat: me.lat, lng: me.lng }, hereInfo.pos];
+  if (hereLine) hereLine.setPath(path);
+  else hereLine = new google.maps.Polyline({ map, path, clickable: false, strokeColor: "#188038", strokeOpacity: 0, zIndex: 1,   // 点線（線は透明にして、記号を 8 画素ごとに並べる）
+    icons: [{ icon: { path: "M 0,-1 0,1", strokeOpacity: 0.9, scale: 2 }, offset: "0", repeat: "8px" }] });
+}
+function showHere(pos, text, near, approx) { hereInfo = { pos, text, near: !!near, approx: !!approx }; renderHere(); }
+function clearHere() {
+  hereInfo = null;
+  if (hereLabel) { hereLabel.setMap(null); hereLabel = null; }
+  if (hereLine) { hereLine.setMap(null); hereLine = null; }
+}
+// ---- end here ----
 
 // ---- pins ----
 // ---- pin labels: 保存した訂正は、赤いピンではなく、直した住所とメモを「文字」にして、その地点に置く ----
