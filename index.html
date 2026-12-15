@@ -305,14 +305,30 @@ function setAddr(text, near) {   // 見出しの住所。「付近」は別の�
   $("addr").textContent = text;
   $("addrNear").textContent = near ? "付近" : "";
 }
+// 逆引きの答えは複数返る。見出しに出す 1 つを選ぶ。「番地が細かく取れる住所」を最優先にし、会社名・店名・建物名の答えは同じ細かさなら後回しにする。
+// 名前のある種類（Google 資料: premise は「建物や建物群の、名前のある場所」。establishment・point_of_interest は店や施設）は、
+// 番地がなく名前だけの文字になりやすい。以前は premise を先頭に見ていたため、建物名の答えが住所より先に選ばれていた。
+// 順位（小さいほど先）: ① 番地の細かさ（数字の組の数。丁目・条の数字も 1 組。漢数字の「二丁目」も数える。「2丁目8-1」は 3、「2丁目8」は 2、取れなければ 0）が多い順
+//   ② 名前なしが先 ③ 種類の順（street_address が先）④ 返ってきた順
+// ①が先: 番（8）までの答えより、号まである答え（8-1）を選ぶ。名前のある答えでも、番地が細かければ選ぶ（見出しは番地の終わりで切るので、ふつう名前は出ない。例外は DESIGN.md の「名前が見出しに出にくい理由」）
+// 「番地」は、見出しと同じ読み方（lotNumber）で取れた番地と枝番（丁目だけ・「16号」だけは番地ではない）
+const NAMED_TYPES = ["establishment", "point_of_interest", "premise", "subpremise"];
+const PLAIN_ORDER = ["street_address", "sublocality_level_4", "sublocality_level_3", "sublocality"];
 function pickCandidate(results) {
   if (!results || !results.length) return null;
-  const order = ["premise", "street_address", "subpremise", "sublocality_level_4", "sublocality_level_3", "sublocality"];
-  for (const t of order) {
-    const hit = results.find(r => r.types.includes(t));
-    if (hit) return hit;
-  }
-  return results[0];
+  const rank = (r, i) => {
+    const t = r.types || [];
+    const lot = lotNumber(cleanAddr(r.formatted_address), r.address_components || []);
+    const kind = PLAIN_ORDER.findIndex(x => t.includes(x));
+    return [-(lot.match(/\d+|[一二三四五六七八九十〇]+(?=丁目)/g) || []).length, NAMED_TYPES.some(x => t.includes(x)) ? 1 : 0, kind < 0 ? PLAIN_ORDER.length : kind, i];
+  };
+  let best = null, bestRank = null;
+  results.forEach((r, i) => {
+    const k = rank(r, i);
+    const better = !bestRank || (() => { for (let j = 0; j < k.length; j++) if (k[j] !== bestRank[j]) return k[j] < bestRank[j]; return false; })();
+    if (better) { best = r; bestRank = k; }
+  });
+  return best;
 }
 async function reverseGeocodeFull(lat, lng) {   // {address, comps, loc, locType}。comps は見出しの区・市町村名を構造から取るのに使う。loc は、答えの住所の位置（問い合わせた点ではない）。locType は ROOFTOP（建物の位置）など
   try {
