@@ -326,18 +326,21 @@ function setAddr(text, near) {   // 見出しの住所。「付近」は別の�
 // 名前のある種類（Google 資料: premise は「建物や建物群の、名前のある場所」。establishment・point_of_interest は店や施設）は、
 // 番地がなく名前だけの文字になりやすい。以前は premise を先頭に見ていたため、建物名の答えが住所より先に選ばれていた。
 // 順位（小さいほど先）: ① 番地の細かさ（数字の組の数。丁目・条の数字も 1 組。漢数字の「二丁目」も数える。「2丁目8-1」は 3、「2丁目8」は 2、取れなければ 0）が多い順
-//   ② 名前なしが先 ③ 種類の順（street_address が先）④ 返ってきた順
+//   ② 問い合わせた点に近い順（答えの位置までの m。位置が取れない答えは最後）
+//   ③ 名前なしが先 ④ 種類の順（street_address が先）⑤ 返ってきた順
+// ②は Google マップの「最寄りの住所」と同じ考え方。番地の細かさが同じなら、種類ではなく近さで選ぶ（種類で選ぶと、数 m 動かしただけで遠い隣の町の答えに替わる）
 // ①が先: 番（8）までの答えより、号まである答え（8-1）を選ぶ。名前のある答えでも、番地が細かければ選ぶ（見出しは番地の終わりで切るので、ふつう名前は出ない。例外は DESIGN.md の「名前が見出しに出にくい理由」）
 // 「番地」は、見出しと同じ読み方（lotNumber）で取れた番地と枝番（丁目だけ・「16号」だけは番地ではない）
 const NAMED_TYPES = ["establishment", "point_of_interest", "premise", "subpremise"];
 const PLAIN_ORDER = ["street_address", "sublocality_level_4", "sublocality_level_3", "sublocality"];
-function pickCandidate(results) {
+function pickCandidate(results, q) {   // q = 問い合わせた点 {lat, lng}。なければ近さは見ない
   if (!results || !results.length) return null;
   const rank = (r, i) => {
     const t = r.types || [];
+    const l = q ? locOf(r) : null;
     const lot = lotNumber(cleanAddr(r.formatted_address), r.address_components || []);
     const kind = PLAIN_ORDER.findIndex(x => t.includes(x));
-    return [-(lot.match(/\d+|[一二三四五六七八九十〇]+(?=丁目)/g) || []).length, NAMED_TYPES.some(x => t.includes(x)) ? 1 : 0, kind < 0 ? PLAIN_ORDER.length : kind, i];
+    return [-(lot.match(/\d+|[一二三四五六七八九十〇]+(?=丁目)/g) || []).length, l ? Math.round(dist(q, l)) : Infinity, NAMED_TYPES.some(x => t.includes(x)) ? 1 : 0, kind < 0 ? PLAIN_ORDER.length : kind, i];
   };
   let best = null, bestRank = null;
   results.forEach((r, i) => {
@@ -355,9 +358,9 @@ function locOf(hit) {   // 答えの位置 {lat, lng}。LatLng（lat()/lng()）�
 async function reverseGeocodeFull(lat, lng) {   // {address, comps, loc, locType, cands}。comps は見出しの区・市町村名を構造から取るのに使う。loc は、答えの住所の位置（問い合わせた点ではない）。locType は ROOFTOP（建物の位置）など。cands は、返った答えの一覧（確認用の表示にだけ使う）
   try {
     const { results } = await geocodeCounted({ location: { lat, lng }, language: "ja", region: "jp" });
-    const hit = pickCandidate(results);
-    if (!hit) return { address: "", comps: [], loc: null, locType: "", cands: [] };
     const q = { lat, lng };
+    const hit = pickCandidate(results, q);
+    if (!hit) return { address: "", comps: [], loc: null, locType: "", cands: [] };
     const cands = results.map(r => {   // 問い合わせた点から、その答えの位置までの距離（m）。見出しに選んだ答えには chosen
       const l = locOf(r), full = cleanAddr(r.formatted_address);
       return { types: (r.types || []).join(","), lt: (r.geometry || {}).location_type || "", d: l ? Math.round(dist(q, l)) : null, full, chosen: r === hit };
