@@ -12,9 +12,14 @@
   html, body { margin: 0; height: 100%; font-family: -apple-system, "Hiragino Sans", sans-serif; }
   body { display: flex; flex-direction: column; }
   #top { padding: calc(env(safe-area-inset-top) + 10px) 14px 10px; background: #fff; border-bottom: 1px solid #ddd; }
-  #addrRow { display: flex; align-items: baseline; gap: 6px; }
+  #addrRow { display: flex; align-items: baseline; gap: 6px; height: 28.6px; cursor: pointer; }   /* 高さは 22px の文字（行の高さ 1.3）ぶんで固定。選んだ点があって文字が小さくなっても、地図が動かない */
   #addr { min-width: 0; font-size: 22px; font-weight: 700; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* 1 行に固定（折り返すと地図の高さが変わる） */
   #addrNear { flex: none; font-size: 16px; font-weight: 700; color: #8a5300; white-space: nowrap; }   /* 「付近」は住所が長くても切れないように別にする */
+  /* 選んだ点（オレンジ）があるときは、見出し（想定現在地住所）を補足に下げる。メモの住所は、下の「選んだ点」の窓が主役 */
+  body.hasSel #addrRow { align-items: center; }
+  body.hasSel #addr { font-size: 15px; font-weight: 600; color: #666; }
+  body.hasSel #addrNear { font-size: 13px; font-weight: 600; }
+  body.hasSel .hereLabel { opacity: .4; }   /* 緑の箱と点も、補足なので薄く（点線は描くときに薄くする） */
   #sub { font-size: 13px; line-height: 18px; min-height: 18px; color: #666; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* 空でも 1 行ぶん確保（GPS が取れた瞬間に高さが変わらないように） */
   #map { flex: 1; min-height: 200px; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
   #searchForm { display: flex; gap: 8px; margin-top: 8px; }
@@ -24,7 +29,10 @@
   #results div { padding: 10px 2px; border-top: 1px solid #eee; word-break: break-all; }
   #results .none { color: #666; }
   #sel { padding: 10px 14px; background: #fff; border-top: 1px solid #ddd; }
-  #selAddr { font-size: 17px; font-weight: 700; word-break: break-all; }
+  #selTag { font-size: 12px; color: #8a5300; margin-bottom: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* この住所が何の答えか */
+  #selAddr { font-size: 17px; font-weight: 700; word-break: break-all; cursor: pointer; }   /* 押すと、Google が返した答えの一覧 */
+  #selMeta { font-size: 12px; color: #666; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* Google の答えの位置までの距離 */
+  #selMeta:empty { display: none; }
   #selNote { font-size: 13px; color: #8a5300; margin-top: 4px; }
   #selNote:empty { display: none; }
   .selrow { display: flex; gap: 8px; margin-top: 8px; }
@@ -91,8 +99,8 @@
   dialog .row button { flex: 1; }
   #cand { font-size: 15px; background: #f2f6fd; border-radius: 8px; padding: 9px; word-break: break-all; }
   .danger { color: #b3261e; }
-  /* 見出しの住所を押すと開く、Google の答えの一覧（確認用。画面だけ・保存しない）。地図の高さを変えないよう、上に重ねる */
-  #candDbg { position: fixed; left: 6px; right: 6px; top: 96px; max-height: 55vh; overflow: auto; z-index: 30; background: rgba(255,255,255,.97); border: 1px solid #888; border-radius: 8px; padding: 6px 8px; font-size: 12px; line-height: 1.4; box-shadow: 0 2px 10px rgba(0,0,0,.3); }
+  /* 見出し（現在地の点の答え）か、選んだ点の住所（オレンジの点の答え）を押すと開く、Google の答えの一覧（確認用。画面だけ・保存しない）。地図の高さを変えないよう、上に重ねる。高さは 45vh まで（選んだ点の窓の住所に被さらない） */
+  #candDbg { position: fixed; left: 6px; right: 6px; top: 96px; max-height: 45vh; overflow: auto; z-index: 30; background: rgba(255,255,255,.97); border: 1px solid #888; border-radius: 8px; padding: 6px 8px; font-size: 12px; line-height: 1.4; box-shadow: 0 2px 10px rgba(0,0,0,.3); }
   #candDbg[hidden] { display: none; }
   #candDbg .meta { color: #555; }
   #candDbg .row { border-top: 1px solid #ddd; padding: 3px 0; word-break: break-all; white-space: pre-wrap; }
@@ -112,7 +120,9 @@
 <div id="map"></div>
 <div id="candDbg" hidden></div>
 <div id="sel" hidden>
+  <div id="selTag"></div>
   <div id="selAddr"></div>
+  <div id="selMeta"></div>
   <div id="selNote"></div>
   <div class="selrow">
     <button id="selFix" class="primary">住所を訂正</button>
@@ -436,7 +446,7 @@ function onPos(p) {
       meMarker.setPosition(me); meCircle.setCenter(me); meCircle.setRadius(me.acc);
     }
   }
-  $("sub").textContent = "GPS精度 ±" + Math.round(me.acc) + "m";
+  $("sub").textContent = "想定現在地住所 ・ GPS精度 ±" + Math.round(me.acc) + "m";   // 見出しは、現在地（GPS）の点で引いた「想定」の住所。何の住所かを書く
   renderHere();   // 歩いたぶん、現在地からの距離と点線を更新する
   const now = Date.now();
   const moved = !lastGeocodePos || dist(me, lastGeocodePos) > 10;
@@ -463,27 +473,33 @@ function onPosErr(e) {
   $("sub").textContent = e.message || "";
 }
 
-// ---- cands: 見出しの住所を引いたときに Google が返した答えの一覧を、見出しを押すと出す（確認用） ----
-// 「見出しの住所が、なぜその番地になったか」を見るための表示。答えの位置までの距離・位置の種類（ROOFTOP など）・答えの種類・住所を出し、見出しに選んだ答えを緑にする。
+// ---- cands: Google が返した答えの一覧を、見出し（現在地の点の答え）か、選んだ点の住所（オレンジの点の答え）を押すと出す（確認用） ----
+// 「その住所が、なぜその番地になったか」を見るための表示（見出し・選んだ点のどちらも）。答えの位置までの距離・位置の種類（ROOFTOP など）・答えの種類・住所を出し、住所に選んだ答えを緑にする。
 // 画面を開いている間だけ（保存しない・問い合わせを増やさない。見出しと同じ 1 回の答えを使う）。見出しの住所と同じ扱いで、Google の答えを画面に出すだけ
-let candsShown = false, lastCands = [];
+let candsShown = false, candsSrc = "here", lastCands = [];   // candsSrc: "here" = 見出し（現在地の点）、"sel" = 選んだ点（オレンジ）
 function renderCands() {
   const el = $("candDbg");
+  if (candsShown && candsSrc === "sel" && !sel) candsShown = false;   // 選んだ点を閉じたら、その答えの一覧も閉じる
   el.hidden = !candsShown;
   if (!candsShown) return;
   el.textContent = "";
+  const list = candsSrc === "sel" ? (sel.cands || []) : lastCands;
+  const who = candsSrc === "sel" ? "選んだ点（オレンジ）" : "現在地（GPS）の点";
   const h = document.createElement("div");
   h.className = "meta";
-  h.textContent = lastCands.length ? "Google の答え " + lastCands.length + " 件（緑 = 見出しに選んだ答え / 距離は問い合わせた点から / タップで閉じる）" : "まだ答えがありません（タップで閉じる）";
+  h.textContent = list.length ? who + "で Google が返した答え " + list.length + " 件（緑 = 住所に選んだ答え / 距離は問い合わせた点から / タップで閉じる）"
+    : candsSrc === "sel" && sel.src === "search" ? "検索で見つけた住所なので、答えの一覧はありません（タップで閉じる）" : who + "の答えは、まだありません（タップで閉じる）";
   el.appendChild(h);
-  lastCands.forEach((c, i) => {
+  list.forEach((c, i) => {
     const row = document.createElement("div");
     row.className = "row" + (c.chosen ? " chosen" : "");
     row.textContent = (i + 1) + ". " + (c.d == null ? "距離不明" : c.d + " m") + " / " + (c.lt || "-") + " / " + (c.types || "-") + "\n" + c.full;
     el.appendChild(row);
   });
 }
-$("addrRow").addEventListener("click", () => { candsShown = !candsShown; renderCands(); });
+function toggleCands(src) { if (candsShown && candsSrc === src) candsShown = false; else { candsShown = true; candsSrc = src; } renderCands(); }
+$("addrRow").addEventListener("click", () => toggleCands("here"));
+$("selAddr").addEventListener("click", () => { if (sel) toggleCands("sel"); });
 $("candDbg").addEventListener("click", () => { candsShown = false; renderCands(); });
 // ---- end cands ----
 
@@ -549,9 +565,10 @@ function renderHere() {
   hereLabel.set(hereInfo.pos, hereInfo.text, hereSub(hereInfo));
   if (!me) { if (hereLine) { hereLine.setMap(null); hereLine = null; } return; }
   const path = [{ lat: me.lat, lng: me.lng }, hereInfo.pos];
-  if (hereLine) hereLine.setPath(path);
+  const icons = [{ icon: { path: "M 0,-1 0,1", strokeOpacity: sel ? 0.3 : 0.9, scale: 2 }, offset: "0", repeat: "8px" }];   // 選んだ点があるあいだは、補足なので薄く
+  if (hereLine) { hereLine.setPath(path); hereLine.setOptions({ icons }); }
   else hereLine = new google.maps.Polyline({ map, path, clickable: false, strokeColor: "#188038", strokeOpacity: 0, zIndex: 1,   // 点線（線は透明にして、記号を 8 画素ごとに並べる）
-    icons: [{ icon: { path: "M 0,-1 0,1", strokeOpacity: 0.9, scale: 2 }, offset: "0", repeat: "8px" }] });
+    icons });
 }
 function showHere(pos, text, near, approx) { hereInfo = { pos, text, near: !!near, approx: !!approx }; renderHere(); }
 function clearHere() {
@@ -746,15 +763,67 @@ $("pinDelete").onclick = async () => {
 };
 
 // ---- selected point (長押し・検索結果で選んだ場所。住所を出して訂正に進める) ----
-let sel = null, selMarker = null, selSeq = 0;   // sel: {lat, lng, address, approx, near, query, origin}
+let sel = null, selMarker = null, selSeq = 0;   // sel: {lat, lng, address, approx, near, query, origin, src, ans, cands}（src: search | point。ans: Google が答えた住所の位置。cands: 答えの一覧。ans・cands は画面の中だけ）
 let moveTimer = null, nudgePad = null;
 function syncNudgePad() { if (nudgePad) nudgePad.hidden = !sel; }   // 微調整の十字ボタンは、選んだ場所があるときだけ
+// 選んだ点があるあいだ、見出し（想定現在地住所）と緑の表示を補足に下げる。主役は、選んだ点（オレンジ）の住所。選んだ点が変わる・閉じるたびに呼ぶ
+function syncSelUi() {
+  document.body.classList.toggle("hasSel", !!sel);
+  syncNudgePad();
+  renderHere();   // 緑の点線の濃さを合わせる
+}
+// 選んだ点（オレンジ）で Google に聞いた答えの位置: 小さい輪と点線で、オレンジの点から結ぶ。答えの住所が、点とは別の場所のものでないかを見るため。画面だけ（保存しない・問い合わせを増やさない）
+let selAnsMarker = null, selAnsLine = null;
+function clearSelAns() {
+  if (selAnsMarker) { selAnsMarker.setMap(null); selAnsMarker = null; }
+  if (selAnsLine) { selAnsLine.setMap(null); selAnsLine = null; }
+}
+function renderSelAns() {
+  clearSelAns();
+  if (!map || !sel || !sel.ans || !sel.ans.loc) return;
+  if (dist(sel, sel.ans.loc) < 2) return;   // ほぼ同じ位置なら描かない（オレンジの点に重なるだけ）
+  selAnsMarker = new google.maps.Marker({ map, position: sel.ans.loc, clickable: false, zIndex: 998, title: "Google が答えた住所の位置",
+    icon: { path: google.maps.SymbolPath.CIRCLE, scale: 7, fillOpacity: 0, strokeColor: "#e8710a", strokeWeight: 3 } });
+  selAnsLine = new google.maps.Polyline({ map, path: [{ lat: sel.lat, lng: sel.lng }, sel.ans.loc], clickable: false, strokeColor: "#e8710a", strokeOpacity: 0, zIndex: 998,
+    icons: [{ icon: { path: "M 0,-1 0,1", strokeOpacity: 0.9, scale: 2 }, offset: "0", repeat: "8px" }] });
+}
+const LOC_TYPE_JA = { ROOFTOP: "建物の位置", RANGE_INTERPOLATED: "道路からの推定", GEOMETRIC_CENTER: "中心の位置", APPROXIMATE: "おおよそ" };
+function renderSelTag() {   // 窓の住所が、何の答えか。近くに訂正済みがあるときは、ボタンが「訂正を編集」になり、メモの住所は保存済みの訂正のほうなので、そう書く
+  const search = !!sel && sel.src === "search";
+  let t = search ? (sel.approx ? "検索で見つけた住所（位置はおおよそ）" : "検索で見つけた住所（オレンジの点はその位置）") : "メモの住所（オレンジの点で Google に聞いた答え）";
+  if (sel && sel.near) t = (search ? "検索で見つけた住所" : "Google の答え") + "（メモは近くの訂正済みを編集）";
+  $("selTag").textContent = t;
+}
+function renderSelMeta() {   // 答えの位置までの距離と、位置の種類
+  let t = "";
+  if (sel) {
+    if (sel.src === "search") t = "検索で見つけた位置";
+    else if (sel.ans && sel.ans.loc) {
+      const d = Math.round(dist(sel, sel.ans.loc));
+      t = (d < 2 ? "答えの位置とほぼ同じ" : "答えの位置まで " + d + " m") + "（" + (LOC_TYPE_JA[sel.ans.lt] || sel.ans.lt || "種類不明") + "）・タップで一覧";
+    } else if (sel.cands && sel.cands.length) t = "答えの位置は不明・タップで一覧";
+  }
+  $("selMeta").textContent = t;
+}
+function setSelAnswer(r) {   // 選んだ点を逆引きした答え（reverseGeocodeFull の返り値）を窓に出す
+  sel.address = r.address;
+  sel.ans = r.loc ? { loc: r.loc, lt: r.locType } : null;
+  sel.cands = r.cands || [];
+  $("selAddr").textContent = r.address || "住所を取得できなかった";
+  renderSelMeta(); renderSelAns(); renderCands();
+}
+function resetSelAnswer() {   // 答えを待っている間・検索の結果に戻したとき: 古い答えの位置と一覧を外す
+  sel.ans = null; sel.cands = [];
+  renderSelMeta(); renderSelAns(); renderCands();
+}
 function clearSel() {
+  clearSelAns();
   sel = null; selSeq++;
   clearTimeout(moveTimer);   // 動かしたあとの住所の引き直しが待っていても、やめる
   if (selMarker) { selMarker.setMap(null); selMarker = null; }
   $("sel").hidden = true;
-  syncNudgePad();
+  syncSelUi();
+  renderCands();   // 選んだ点の答えの一覧が開いていたら閉じる
 }
 function renderSelNote() {
   const notes = [];
@@ -769,7 +838,7 @@ async function selectPoint(lat, lng, known, approx, query) {   // known: 住所�
   const here = { lat, lng };
   const hit = pins.map(p => ({ p, d: dist(here, p) })).filter(x => x.d <= 15).sort((a, b) => a.d - b.d)[0];
   clearTimeout(moveTimer);
-  sel = { lat, lng, address: known || "", approx: !!approx, near: hit ? hit.p : null, query: query || "", origin: { lat, lng, known: known || "", approx: !!approx } };
+  sel = { lat, lng, address: known || "", approx: !!approx, near: hit ? hit.p : null, query: query || "", origin: { lat, lng, known: known || "", approx: !!approx }, src: known ? "search" : "point", ans: null, cands: [] };   // src: 住所の出どころ（search = 検索の結果、point = この点を逆引き）。ans: Google が答えた住所の位置。cands: 答えの一覧
   if (!selMarker) {
     selMarker = new google.maps.Marker({ map, zIndex: 999, draggable: true,   // 印は、あとからドラッグして微調整できる
       icon: { path: google.maps.SymbolPath.CIRCLE, scale: 10, fillColor: "#e8710a", fillOpacity: 1, strokeColor: "#fff", strokeWeight: 3 } });
@@ -780,12 +849,12 @@ async function selectPoint(lat, lng, known, approx, query) {   // known: 住所�
   $("selAddr").textContent = known || "住所を取得中";
   $("selFix").textContent = sel.near ? "訂正を編集" : "住所を訂正";
   renderSelNote();
-  syncNudgePad();
+  renderSelTag(); renderSelMeta(); renderSelAns(); renderCands();   // 前の点の答えの位置・一覧は外す
+  syncSelUi();
   if (known) return;
-  const a = await reverseGeocode(lat, lng);
+  const r = await reverseGeocodeFull(lat, lng);
   if (seq !== selSeq) return;   // 取得中に選び直された・閉じられた
-  sel.address = a;
-  $("selAddr").textContent = a || "住所を取得できなかった";
+  setSelAnswer(r);
 }
 // ---- 選んだ場所の微調整: 印のドラッグ、または右側の十字ボタン（1 回 NUDGE_PX 画素ぶん。寄るほど細かい）。中央の「戻」で、最初に選んだ場所へ ----
 // 動かしたら、位置は自分で決めた点なので「おおよそ」ではなくなる。住所は、動きが止まってから 1 回だけ引き直す（Google への問い合わせを節約）
@@ -803,15 +872,16 @@ function moveSel(lat, lng) {
   placeSel(lat, lng);
   sel.approx = false;
   sel.address = "";
+  sel.src = "point";   // 動かした点は、検索の結果ではなく、この点を逆引きした住所になる
   renderSelNote();
   $("selAddr").textContent = "住所を取得中";
+  renderSelTag(); resetSelAnswer();
   const seq = ++selSeq;
   clearTimeout(moveTimer);
   moveTimer = setTimeout(async () => {
-    const a = await reverseGeocode(lat, lng);
+    const r = await reverseGeocodeFull(lat, lng);
     if (seq !== selSeq) return;   // 待っている間に、また動かした・閉じた
-    sel.address = a;
-    $("selAddr").textContent = a || "住所を取得できなかった";
+    setSelAnswer(r);
   }, MOVE_LOOKUP_MS);
 }
 function nudgeSel(dx, dy) {   // dx: 右が +、dy: 下が +（北が上の地図）
@@ -831,8 +901,10 @@ function resetSel() {   // 最初に選んだ場所へ
   placeSel(o.lat, o.lng);
   sel.approx = o.approx;
   sel.address = o.known;
+  sel.src = "search";
   renderSelNote();
   $("selAddr").textContent = o.known;
+  renderSelTag(); resetSelAnswer();
 }
 function initNudgePad() {   // initMap から 1 回。地図の右側の中央に重ねる（レイアウトは動かさない）
   const el = document.createElement("div");
