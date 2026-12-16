@@ -1044,11 +1044,17 @@ function resultsMsg(text) {
 }
 $("searchForm").onsubmit = async e => {
   e.preventDefault();
-  const q = $("q").value.trim();
+  let q = $("q").value.trim();
   if (!q) return;
   $("q").blur();
   if (!geocoder) { resultsMsg("地図が読み込まれていない"); return; }
-  resultsMsg("検索中");
+  let withTownNote = false;
+  if (isLotOnly(q)) {   // 番地の数字だけ: 現在地の町名を前に付けて探す（番地だけでは、どの町か決まらない）
+    const town = currentTownPrefix();
+    if (!town) { resultsMsg("現在地の町名が取れていないので、番地だけでは探せない。町名から入れて"); return; }   // 番地だけの検索は当たらず、Google への問い合わせ（1 日 300 回）を使うだけになる
+    q = town + normalizeForCopy(q); withTownNote = true;
+  }
+  resultsMsg(withTownNote ? "検索中（現在地の町名を付けた）: " + q : "検索中");
   const req = { address: q, region: "jp", componentRestrictions: { country: "JP" } };
   const b = map.getBounds();
   if (b) req.bounds = b;   // いま見ている範囲を優先（絞り込みではない）
@@ -1118,6 +1124,22 @@ function withTown(mine, googleFull) {
   const m = normalizeForCopy(mine), g = normalizeForCopy(googleFull), lot = lotNumber(googleFull);
   if (!m || !g || !lot || !/^[\d丁目番地号\-の]+$/.test(m) || !g.endsWith(lot)) return mine;
   return g.slice(0, g.length - lot.length) + m;
+}
+// 検索欄の入力が、番地の数字だけか（例 123-4・2丁目8-1・１２３−４）。町名・建物名・漢数字が入っていれば false。郵便番号・電話番号の形も false
+function isLotOnly(q) {
+  const m = normalizeForCopy(q);
+  if (/^\d{3}-?\d{4}$/.test(m) || /^0\d{1,4}-\d{1,4}-\d{3,4}$/.test(m)) return false;   // 郵便番号（337-0001・3370001）と電話番号は、これまでどおり入力のまま探す
+  return /\d/.test(m) && /^[\d丁目番地号\-の]+$/.test(m);
+}
+// 現在地の住所（見出しの逆引きの答え）から、番地より前（町名まで）を取る。例 ○○県□□市△△区ダミー町1-2 → ○○県□□市△△区ダミー町
+// 取れないとき（住所が無い・位置が取れなくなった・住所を引いた場所から 200 m より離れた）は ""。住所の引き直しが続けて失敗しても、古い町名を遠くまで使わない
+// 番地が取れない答え（町名までの答え）は、空白の前までを町名とする（そのあとの建物名は付けない）
+// 町名が「○丁目」で終わるときは、その丁目を外す（入力に丁目を入れる決まりなので、二重にしない。番地つきの答えの丁目も、番地の側に入っていて外れる）
+function currentTownPrefix() {
+  if (!curAddr || !me || !curAddrPos || dist(me, curAddrPos) > 200) return "";
+  const g = normalizeForCopy(curAddr), lot = lotNumber(curAddr);
+  if (lot) { const at = g.indexOf(lot); return at > 0 ? g.slice(0, at) : ""; }
+  return g.split(" ")[0].replace(/[\d一二三四五六七八九十〇]+丁目$/, "");
 }
 function normalizeForCopy(s) {   // 検索欄で使う形: 全角の数字・記号を半角に、番地のハイフンの変種を - に
   return (s || "").normalize("NFKC").replace(/(\d)[−‐‑‒–—―ー](?=\d)/g, "$1-").replace(/\s+/g, " ").trim();
