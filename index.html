@@ -91,6 +91,12 @@
   dialog .row button { flex: 1; }
   #cand { font-size: 15px; background: #f2f6fd; border-radius: 8px; padding: 9px; word-break: break-all; }
   .danger { color: #b3261e; }
+  /* 見出しの住所を押すと開く、Google の答えの一覧（確認用。画面だけ・保存しない）。地図の高さを変えないよう、上に重ねる */
+  #candDbg { position: fixed; left: 6px; right: 6px; top: 96px; max-height: 55vh; overflow: auto; z-index: 30; background: rgba(255,255,255,.97); border: 1px solid #888; border-radius: 8px; padding: 6px 8px; font-size: 12px; line-height: 1.4; box-shadow: 0 2px 10px rgba(0,0,0,.3); }
+  #candDbg[hidden] { display: none; }
+  #candDbg .meta { color: #555; }
+  #candDbg .row { border-top: 1px solid #ddd; padding: 3px 0; word-break: break-all; white-space: pre-wrap; }
+  #candDbg .row.chosen { background: #e6f4ea; font-weight: 700; }
 </style>
 </head>
 <body>
@@ -104,6 +110,7 @@
   <div id="results"></div>
 </div>
 <div id="map"></div>
+<div id="candDbg" hidden></div>
 <div id="sel" hidden>
   <div id="selAddr"></div>
   <div id="selNote"></div>
@@ -330,16 +337,24 @@ function pickCandidate(results) {
   });
   return best;
 }
-async function reverseGeocodeFull(lat, lng) {   // {address, comps, loc, locType}。comps は見出しの区・市町村名を構造から取るのに使う。loc は、答えの住所の位置（問い合わせた点ではない）。locType は ROOFTOP（建物の位置）など
+function locOf(hit) {   // 答えの位置 {lat, lng}。LatLng（lat()/lng()）でも {lat, lng} でも読む。取れなければ null
+  const p = hit && hit.geometry && hit.geometry.location;
+  const la = p && (typeof p.lat === "function" ? p.lat() : p.lat), lo = p && (typeof p.lng === "function" ? p.lng() : p.lng);
+  return Number.isFinite(la) && Number.isFinite(lo) ? { lat: la, lng: lo } : null;
+}
+async function reverseGeocodeFull(lat, lng) {   // {address, comps, loc, locType, cands}。comps は見出しの区・市町村名を構造から取るのに使う。loc は、答えの住所の位置（問い合わせた点ではない）。locType は ROOFTOP（建物の位置）など。cands は、返った答えの一覧（確認用の表示にだけ使う）
   try {
     const { results } = await geocodeCounted({ location: { lat, lng }, language: "ja", region: "jp" });
     const hit = pickCandidate(results);
-    if (!hit) return { address: "", comps: [], loc: null, locType: "" };
-    const g = hit.geometry || {}, p = g.location;
-    const la = p && (typeof p.lat === "function" ? p.lat() : p.lat), lo = p && (typeof p.lng === "function" ? p.lng() : p.lng);
-    return { address: cleanAddr(hit.formatted_address), comps: hit.address_components || [], loc: Number.isFinite(la) && Number.isFinite(lo) ? { lat: la, lng: lo } : null, locType: g.location_type || "" };
+    if (!hit) return { address: "", comps: [], loc: null, locType: "", cands: [] };
+    const q = { lat, lng };
+    const cands = results.map(r => {   // 問い合わせた点から、その答えの位置までの距離（m）。見出しに選んだ答えには chosen
+      const l = locOf(r), full = cleanAddr(r.formatted_address);
+      return { types: (r.types || []).join(","), lt: (r.geometry || {}).location_type || "", d: l ? Math.round(dist(q, l)) : null, full, chosen: r === hit };
+    });
+    return { address: cleanAddr(hit.formatted_address), comps: hit.address_components || [], loc: locOf(hit), locType: (hit.geometry || {}).location_type || "", cands };
   } catch (e) {
-    return { address: "", comps: [], loc: null, locType: "" };
+    return { address: "", comps: [], loc: null, locType: "", cands: [] };
   }
 }
 async function reverseGeocode(lat, lng) {
@@ -432,6 +447,7 @@ function onPos(p) {
     reverseGeocodeFull(me.lat, me.lng).then(r => {
       if (r.address) {
         curAddr = r.address; curAddrPos = askedPos;
+        lastCands = r.cands || []; renderCands();
         const text = shortAddress(r.address, r.comps);
         setAddr(text, accAsked > 25);
         showHere(r.loc || askedPos, text, accAsked > 25, !r.loc || r.locType !== "ROOFTOP");   // 住所の位置が取れないときは、引いた場所に置く（おおよそ扱い）
@@ -442,9 +458,34 @@ function onPos(p) {
 function onPosErr(e) {
   curAddr = ""; lastGeocodePos = null;   // 見出しが「位置を取得できない」の間は、前の住所をコピーに使わない。位置が戻ったら、動かなくても住所を引き直す
   clearHere();   // 地図の上の住所も、見出しと同じく外す
+  lastCands = []; renderCands();   // 答えの一覧も、古いまま残さない
   setAddr("位置を取得できない");
   $("sub").textContent = e.message || "";
 }
+
+// ---- cands: 見出しの住所を引いたときに Google が返した答えの一覧を、見出しを押すと出す（確認用） ----
+// 「見出しの住所が、なぜその番地になったか」を見るための表示。答えの位置までの距離・位置の種類（ROOFTOP など）・答えの種類・住所を出し、見出しに選んだ答えを緑にする。
+// 画面を開いている間だけ（保存しない・問い合わせを増やさない。見出しと同じ 1 回の答えを使う）。見出しの住所と同じ扱いで、Google の答えを画面に出すだけ
+let candsShown = false, lastCands = [];
+function renderCands() {
+  const el = $("candDbg");
+  el.hidden = !candsShown;
+  if (!candsShown) return;
+  el.textContent = "";
+  const h = document.createElement("div");
+  h.className = "meta";
+  h.textContent = lastCands.length ? "Google の答え " + lastCands.length + " 件（緑 = 見出しに選んだ答え / 距離は問い合わせた点から / タップで閉じる）" : "まだ答えがありません（タップで閉じる）";
+  el.appendChild(h);
+  lastCands.forEach((c, i) => {
+    const row = document.createElement("div");
+    row.className = "row" + (c.chosen ? " chosen" : "");
+    row.textContent = (i + 1) + ". " + (c.d == null ? "距離不明" : c.d + " m") + " / " + (c.lt || "-") + " / " + (c.types || "-") + "\n" + c.full;
+    el.appendChild(row);
+  });
+}
+$("addrRow").addEventListener("click", () => { candsShown = !candsShown; renderCands(); });
+$("candDbg").addEventListener("click", () => { candsShown = false; renderCands(); });
+// ---- end cands ----
 
 // ---- here: 見出しの住所（現在地の最寄り住所）を、地図の上にも出す ----
 // 見出しの住所が、地図のどの点の住所かが分かるように、次の 3 つを地図に出す:
