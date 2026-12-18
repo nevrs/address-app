@@ -1556,6 +1556,20 @@ function initBaseMap() {   // initMap から 1 回。既定は地理院（本人
 // ---- end base map ----
 
 // ---- boot ----
+// URL で渡された検索（iOS のショートカットの文字入力から、直接住所を検索するため。2026-12-19 本人の要望）
+// ?q=住所 または #q=住所 で開くと、検索欄に入れて、検索ボタンと同じ道で検索する（番地だけのときの町名の補完・Google への問い合わせの数えも同じ）。
+// 使ったら URL から q を取り除く（再読み込みで、同じ検索 = Google への問い合わせをもう一度しないため）。
+// #q= の文字は、配信元（GitHub Pages）に送られない（URL の # 以降は、ブラウザの中だけ）。?q= は送られ、配信元のアクセス記録に残りうる。
+function takeUrlQuery() {   // 検索の文字を返す（なければ ""）。q があれば、中身が空でも URL から取り除く
+  const u = new URL(location.href), h = new URLSearchParams(u.hash.slice(1));
+  if (!u.searchParams.has("q") && !h.has("q")) return "";
+  const text = (u.searchParams.get("q") || h.get("q") || "").trim();
+  u.searchParams.delete("q");
+  let hash = u.hash;
+  if (h.has("q")) { h.delete("q"); hash = h.toString() ? "#" + h.toString() : ""; }
+  history.replaceState(null, "", u.pathname + u.search + hash);
+  return text;
+}
 async function initMap() {
   map = new google.maps.Map($("map"), {
     center: { lat: 35.68, lng: 139.69 }, zoom: 16,
@@ -1578,6 +1592,8 @@ async function initMap() {
   renderMarkers();
   navigator.geolocation.watchPosition(onPos, onPosErr,
     { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 });
+  const urlQ = takeUrlQuery();   // 地図・Geocoder・ピンが揃ってから（検索は geocoder と、近くの訂正済みの照合に pins を使う）
+  if (urlQ) { $("q").value = urlQ; $("searchForm").dispatchEvent(new Event("submit", { cancelable: true })); }
 }
 function showKeyDlg() {
   if (!$("keyDlg").open) $("keyDlg").showModal();
