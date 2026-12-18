@@ -39,7 +39,7 @@
   .selrow .primary { flex: 1; }
   #bar { padding: 6px 14px calc(env(safe-area-inset-bottom) + 6px); background: #fff; border-top: 1px solid #ddd; }
   .barRow { display: flex; flex-wrap: wrap; gap: 4px 6px; }   /* 5 つを 1 段に。入らない幅では折り返して 2 段（端末の幅で決まり、文字は変わらないので、使っている間は動かない） */
-  #bar button { flex: 1 1 auto; padding: 9px 4px; font-size: 14px; white-space: nowrap; overflow: hidden; }   /* 幅は文字の長さに合わせ、余りを分ける（均等割りだと「ゼンリン↗」が入らない） */   /* 1段に最大3つ。幅は均等で、文字が変わっても動かない。万一足りなくても枠の外へは出さない */
+  #bar button { flex: 1 1 auto; padding: 9px 4px; font-size: 14px; white-space: nowrap; overflow: hidden; }   /* 幅は文字の長さに合わせ、余りを分ける（均等割りだと「ゼンリン↗」が入らない）。文字は変わらないので動かない。万一足りなくても枠の外へは出さない */
   @media (max-width: 340px) { #bar button { font-size: 13px; padding: 9px 3px; } }   /* 幅の狭い端末（実機のフォントは幅が違うことがある） */
   #toast { position: fixed; left: 14px; right: 14px; bottom: calc(var(--barH, 60px) + 87px); z-index: 10; padding: 10px 12px; border-radius: 10px; background: rgba(32,33,36,.92); color: #fff; font-size: 14px; line-height: 1.4; word-break: break-all; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; pointer-events: none; }   /* 重ねるだけ（レイアウトを動かさない）。住所の後ろ（番地）が見えるよう、3 行まで折り返す */
   #toast[hidden] { display: none; }
