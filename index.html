@@ -28,14 +28,15 @@
   #results:empty { display: none; }
   #results div { padding: 10px 2px; border-top: 1px solid #eee; word-break: break-all; }
   #results .none { color: #666; }
-  #sel { padding: 10px 14px; background: #fff; border-top: 1px solid #ddd; }
+  #sel { margin-top: 8px; padding: 8px 10px; background: #fff6e8; border: 1px solid #f0cf9e; border-radius: 10px; }   /* 検索欄の真下（上の枠の中）。薄いオレンジは、地図のオレンジの点に合わせた */
   #selTag { font-size: 12px; color: #8a5300; margin-bottom: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* この住所が何の答えか */
   #selAddr { font-size: 17px; font-weight: 700; word-break: break-all; cursor: pointer; }   /* 押すと、Google が返した答えの一覧 */
   #selMeta { font-size: 12px; color: #666; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* Google の答えの位置までの距離 */
   #selMeta:empty { display: none; }
   #selNote { font-size: 13px; color: #8a5300; margin-top: 4px; }
   #selNote:empty { display: none; }
-  .selrow { display: flex; gap: 8px; margin-top: 8px; }
+  .selrow { display: flex; gap: 8px; margin-top: 6px; }
+  .selrow button { padding: 8px 12px; }
   .selrow .primary { flex: 1; }
   #bar { padding: 6px 14px calc(env(safe-area-inset-bottom) + 6px); background: #fff; border-top: 1px solid #ddd; }
   .barRow { display: flex; flex-wrap: wrap; gap: 4px 6px; }   /* 5 つを 1 段に。入らない幅では折り返して 2 段（端末の幅で決まり、文字は変わらないので、使っている間は動かない） */
@@ -99,7 +100,7 @@
   #cand { font-size: 15px; background: #f2f6fd; border-radius: 8px; padding: 9px; word-break: break-all; }
   .danger { color: #b3261e; }
   /* 見出し（現在地の点の答え）か、選んだ点の住所（オレンジの点の答え）を押すと開く、Google の答えの一覧（確認用。画面だけ・保存しない）。地図の高さを変えないよう、上に重ねる。高さは 45vh まで（選んだ点の窓の住所に被さらない） */
-  #candDbg { position: fixed; left: 6px; right: 6px; top: 96px; max-height: 45vh; overflow: auto; z-index: 30; background: rgba(255,255,255,.97); border: 1px solid #888; border-radius: 8px; padding: 6px 8px; font-size: 12px; line-height: 1.4; box-shadow: 0 2px 10px rgba(0,0,0,.3); }
+  #candDbg { position: fixed; left: 6px; right: 6px; top: calc(var(--topH, 130px) + 6px); max-height: 45vh; overflow: auto; z-index: 30; background: rgba(255,255,255,.97); border: 1px solid #888; border-radius: 8px; padding: 6px 8px; font-size: 12px; line-height: 1.4; box-shadow: 0 2px 10px rgba(0,0,0,.3); }
   #candDbg[hidden] { display: none; }
   #candDbg .meta { color: #555; }
   #candDbg .row { border-top: 1px solid #ddd; padding: 3px 0; word-break: break-all; white-space: pre-wrap; }
@@ -115,19 +116,19 @@
     <button class="primary">検索</button>
   </form>
   <div id="results"></div>
+  <div id="sel" hidden>
+    <div id="selTag"></div>
+    <div id="selAddr"></div>
+    <div id="selMeta"></div>
+    <div id="selNote"></div>
+    <div class="selrow">
+      <button id="selFix" class="primary">住所を訂正</button>
+      <button id="selClose">閉じる</button>
+    </div>
+  </div>
 </div>
 <div id="map"></div>
 <div id="candDbg" hidden></div>
-<div id="sel" hidden>
-  <div id="selTag"></div>
-  <div id="selAddr"></div>
-  <div id="selMeta"></div>
-  <div id="selNote"></div>
-  <div class="selrow">
-    <button id="selFix" class="primary">住所を訂正</button>
-    <button id="selClose">閉じる</button>
-  </div>
-</div>
 <div id="toast" hidden role="status"></div>
 <div id="cross" hidden></div>
 <div id="pickbar" hidden><span id="pickText"></span><button id="pickMove" type="button" title="動かす">移</button><button id="pickClose" type="button" title="選びを解く">✕</button><button id="pickOk" type="button" hidden>決定</button><button id="pickCancel" type="button" hidden>やめる</button></div>
@@ -833,7 +834,7 @@ function renderSelNote() {
 }
 async function selectPoint(lat, lng, known, approx, query) {   // known: 住所が分かっていれば渡す（検索結果）。query: 検索で入れた文字
   const seq = ++selSeq;
-  if (picked) clearPick();   // 文字（保存した訂正）の選びとは、同時に持たない（下の帯が、選んだ場所の窓に重なるのも防ぐ）
+  if (picked) clearPick();   // 文字（保存した訂正）の選びとは、同時に持たない（選びの帯と、選んだ場所の窓が同時に出ないように）
   $("results").textContent = "";   // どの経路で選んでも検索結果の一覧は閉じる
   const here = { lat, lng };
   const hit = pins.map(p => ({ p, d: dist(here, p) })).filter(x => x.d <= 15).sort((a, b) => a.d - b.d)[0];
@@ -1552,13 +1553,19 @@ function initBaseMap() {   // initMap から 1 回。既定は地理院（本人
 }
 // ---- end base map ----
 
-// ---- 下のバーの高さ ----
+// ---- 上の枠・下のバーの高さ ----
 // 帯（#pickbar）・トースト・「元に戻す」はバーの上に重ねて置く。バーの高さを --barH に入れ、CSS はそこから数える（固定の数だと、バーが低くなった分だけ浮き、2 段に折り返す幅の端末では重なる）。
+// 答えの一覧（#candDbg）は上の枠（見出し・検索欄・選んだ点の窓）の下から重ねる。上の枠の高さを --topH に入れる（窓が開くと枠が伸びるため、固定の数だと検索欄や窓に重なる）。
 (function () {
-  const bar = $("bar"), sync = () => document.documentElement.style.setProperty("--barH", bar.offsetHeight + "px");
-  sync();
-  window.addEventListener("resize", sync);
-  if (window.ResizeObserver) new ResizeObserver(sync).observe(bar);
+  const root = document.documentElement;
+  const watch = (id, name) => {
+    const el = $(id), sync = () => root.style.setProperty(name, el.offsetHeight + "px");
+    sync();
+    window.addEventListener("resize", sync);
+    if (window.ResizeObserver) new ResizeObserver(sync).observe(el);
+  };
+  watch("bar", "--barH");
+  watch("top", "--topH");
 })();
 
 // ---- boot ----
