@@ -33,6 +33,7 @@
   #selAddr { font-size: 17px; font-weight: 700; word-break: break-all; cursor: pointer; }   /* 押すと、Google が返した答えの一覧 */
   #selMeta { font-size: 12px; color: #666; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* Google の答えの位置までの距離 */
   #selMeta:empty { display: none; }
+  #selMeta.far { color: #b3261e; font-weight: 600; white-space: normal; }   /* 答えが遠いとき（FAR_M）。折り返して全文を出す */
   #selNote { font-size: 13px; color: #8a5300; margin-top: 4px; }
   #selNote:empty { display: none; }
   .selrow { display: flex; gap: 8px; margin-top: 6px; }
@@ -323,30 +324,33 @@ function setAddr(text, near) {   // 見出しの住所。「付近」は別の�
 // 逆引きの答えは複数返る。見出しに出す 1 つを選ぶ。「番地が細かく取れる住所」を最優先にし、会社名・店名・建物名の答えは同じ細かさなら後回しにする。
 // 名前のある種類（Google 資料: premise は「建物や建物群の、名前のある場所」。establishment・point_of_interest は店や施設）は、
 // 番地がなく名前だけの文字になりやすい。以前は premise を先頭に見ていたため、建物名の答えが住所より先に選ばれていた。
-// 順位（小さいほど先）: ① 番地の細かさ（数字の組の数。丁目・条の数字も 1 組。漢数字の「二丁目」も数える。「2丁目8-1」は 3、「2丁目8」は 2、取れなければ 0）が多い順
+// 手順: 0. 番地のある答えのうち、いちばん近い答えから NEAR_WINDOW_M より遠い、番地のある答えは候補から外す（細かくても、遠い答え = ふつう別の町・別の番地は選ばない）
+// 順位（小さいほど先）: ① 番地の細かさ（番・号などの数字の組の数。丁目の数字は数えない（漢数字の「二丁目」は、もともと数字でない）。「2丁目8-1」は 2、「2丁目8」は 1、「123」は 1、取れなければ 0）が多い順
 //   ② 問い合わせた点に近い順（答えの位置までの m。位置が取れない答えは最後）
 //   ③ 名前なしが先 ④ 種類の順（street_address が先）⑤ 返ってきた順
 // ②は Google マップの「最寄りの住所」と同じ考え方。番地の細かさが同じなら、種類ではなく近さで選ぶ（種類で選ぶと、数 m 動かしただけで遠い隣の町の答えに替わりうる。見立てで、実機では未確認）
-// ①が先: 番（8）までの答えより、号まである答え（8-1）を選ぶ。名前のある答えでも、番地が細かければ選ぶ（見出しは番地の終わりで切るので、ふつう名前は出ない。例外は DESIGN.md の「名前が見出しに出にくい理由」）
+// ①が先: 番（8）までの答えより、号まである答え（8-1）を選ぶ。ただし 0. の近さの窓の中だけ（同じ建物の「番」と「号」は、ふつう数 m の差）。名前のある答えでも、番地が細かければ選ぶ（見出しは番地の終わりで切るので、ふつう名前は出ない。例外は DESIGN.md の「名前が見出しに出にくい理由」）
+// 丁目を数えない理由: 数えると、丁目のある町の答え（例「1丁目99-1」= 3 組）が、丁目のない町の答え（例「33-5」= 2 組）に、距離に関係なく勝ってしまう
 // 「番地」は、見出しと同じ読み方（lotNumber）で取れた番地と枝番（丁目だけ・「16号」だけは番地ではない）
 const NAMED_TYPES = ["establishment", "point_of_interest", "premise", "subpremise"];
 const PLAIN_ORDER = ["street_address", "sublocality_level_4", "sublocality_level_3", "sublocality"];
+const NEAR_WINDOW_M = 15;   // 近さの窓（m）。同じ建物の「番」の答えと「号」の答えの位置の差が入る広さ。見立てで、実機では未確認
+function lotParts(lot) {   // 番地の細かさ。丁目の数字は数えない
+  return ((lot || "").replace(/\d+丁目/g, "").match(/\d+/g) || []).length;   // 数えるのは数字だけ。漢数字の「二丁目」は数字でないので、そもそも数えない
+}
 function pickCandidate(results, q) {   // q = 問い合わせた点 {lat, lng}。なければ近さは見ない
   if (!results || !results.length) return null;
-  const rank = (r, i) => {
-    const t = r.types || [];
-    const l = q ? locOf(r) : null;
-    const lot = lotNumber(cleanAddr(r.formatted_address), r.address_components || []);
+  const items = results.map((r, i) => {
+    const t = r.types || [], l = q ? locOf(r) : null;
     const kind = PLAIN_ORDER.findIndex(x => t.includes(x));
-    return [-(lot.match(/\d+|[一二三四五六七八九十〇]+(?=丁目)/g) || []).length, l ? Math.round(dist(q, l)) : Infinity, NAMED_TYPES.some(x => t.includes(x)) ? 1 : 0, kind < 0 ? PLAIN_ORDER.length : kind, i];
-  };
-  let best = null, bestRank = null;
-  results.forEach((r, i) => {
-    const k = rank(r, i);
-    const better = !bestRank || (() => { for (let j = 0; j < k.length; j++) if (k[j] !== bestRank[j]) return k[j] < bestRank[j]; return false; })();
-    if (better) { best = r; bestRank = k; }
+    return { r, n: lotParts(lotNumber(cleanAddr(r.formatted_address), r.address_components || [])), d: l ? Math.round(dist(q, l)) : Infinity,
+      named: NAMED_TYPES.some(x => t.includes(x)) ? 1 : 0, kind: kind < 0 ? PLAIN_ORDER.length : kind, i };
   });
-  return best;
+  const dMin = Math.min(Infinity, ...items.filter(x => x.n > 0).map(x => x.d));   // 番地のある答えの、いちばん近い距離（q がない・位置がないときは Infinity で、何も外さない）
+  const pool = items.filter(x => !(x.n > 0 && x.d > dMin + NEAR_WINDOW_M));
+  const key = x => [-x.n, x.d, x.named, x.kind, x.i];
+  pool.sort((a, b) => { const ka = key(a), kb = key(b); for (let j = 0; j < ka.length; j++) if (ka[j] !== kb[j]) return ka[j] < kb[j] ? -1 : 1; return 0; });
+  return pool[0].r;
 }
 function locOf(hit) {   // 答えの位置 {lat, lng}。LatLng（lat()/lng()）でも {lat, lng} でも読む。取れなければ null
   const p = hit && hit.geometry && hit.geometry.location;
@@ -795,16 +799,19 @@ function renderSelTag() {   // 窓の住所が、何の答えか。近くに訂�
   if (sel && sel.near) t = (search ? "検索で見つけた住所" : "Google の答え") + "（メモは近くの訂正済みを編集）";
   $("selTag").textContent = t;
 }
-function renderSelMeta() {   // 答えの位置までの距離と、位置の種類
-  let t = "";
+const FAR_M = 30;   // 答えの位置がこれより遠いと、窓の距離の行で知らせる（m）。見立てで、実機では未確認
+function renderSelMeta() {   // 答えの位置までの距離と、位置の種類。遠いときは赤で知らせる
+  let t = "", far = false;
   if (sel) {
     if (sel.src === "search") t = "検索で見つけた位置";
     else if (sel.ans && sel.ans.loc) {
       const d = Math.round(dist(sel, sel.ans.loc));
-      t = (d < 2 ? "答えの位置とほぼ同じ" : "答えの位置まで " + d + " m") + "（" + (LOC_TYPE_JA[sel.ans.lt] || sel.ans.lt || "種類不明") + "）・タップで一覧";
+      far = d > FAR_M;
+      t = (d < 2 ? "答えの位置とほぼ同じ" : "答えの位置まで " + d + " m") + "（" + (LOC_TYPE_JA[sel.ans.lt] || sel.ans.lt || "種類不明") + "）" + (far ? "。遠い: 別の番地かも・タップで一覧" : "・タップで一覧");
     } else if (sel.cands && sel.cands.length) t = "答えの位置は不明・タップで一覧";
   }
   $("selMeta").textContent = t;
+  $("selMeta").classList.toggle("far", far);
 }
 function setSelAnswer(r) {   // 選んだ点を逆引きした答え（reverseGeocodeFull の返り値）を窓に出す
   sel.address = r.address;
