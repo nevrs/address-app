@@ -321,7 +321,7 @@ function setAddr(text, near) {   // 見出しの住所。「付近」は別の�
   $("addr").textContent = text;
   $("addrNear").textContent = near ? "付近" : "";
 }
-// 逆引きの答えは複数返る。見出しに出す 1 つを選ぶ。「番地が細かく取れる住所」を最優先にし、会社名・店名・建物名の答えは同じ細かさなら後回しにする。
+// 逆引きの答えは複数返る。見出しに出す 1 つを選ぶ。まず遠すぎる答えを外し（下の手順 0）、残りでは「番地が細かく取れる住所」を最優先にして、会社名・店名・建物名の答えは同じ細かさなら後回しにする。
 // 名前のある種類（Google 資料: premise は「建物や建物群の、名前のある場所」。establishment・point_of_interest は店や施設）は、
 // 番地がなく名前だけの文字になりやすい。以前は premise を先頭に見ていたため、建物名の答えが住所より先に選ばれていた。
 // 手順: 0. 番地のある答えのうち、いちばん近い答えから NEAR_WINDOW_M より遠い、番地のある答えは候補から外す（細かくても、遠い答え = ふつう別の町・別の番地は選ばない）
@@ -725,20 +725,24 @@ async function openPin(pin) {
   if (editing !== target) return;
   $("cand").textContent = a ? "候補: " + a : "候補なし";   // 画面に出すだけ。保存しない
 }
-async function openNewPin(lat, lng, known) {   // known: 選択時に取得済みの住所（あれば再取得しない）
+const FAR_M = 30;   // 答えの位置が、問い合わせた点からこれより遠いとき（m）: 窓の距離の行で知らせ、訂正の窓の初期値には入れない。見立てで、実機では未確認
+function isFarAnswer(from, loc) { return !!loc && dist(from, loc) > FAR_M; }
+const FAR_NOTE = "（遠いので、初期値には入れていない）";
+async function openNewPin(lat, lng, known, far) {   // known: 選択時に取得済みの住所（あれば再取得しない）。far: その答えが遠い（本人の指示 2026-12-23: 遠いときは初期値にしない）→ 候補として出すだけで、「正しい住所」には入れない
   editing = { id: null, lat, lng };
   addrTouched = false;
-  $("fAddr").value = known ? lotNumber(known) : "";   // 候補の番地と枝番を、初期値に入れておく（直してから保存できる）
+  $("fAddr").value = known && !far ? lotNumber(known) : "";   // 候補の番地と枝番を、初期値に入れておく（直してから保存できる）
   setStatus(DEFAULT_STATUS); $("fMemo").value = "";
   $("pinDelete").style.display = "none";
-  $("cand").textContent = known ? "候補: " + known : "住所候補を取得中";
+  $("cand").textContent = known ? "候補: " + known + (far ? FAR_NOTE : "") : "住所候補を取得中";
   $("pinDlg").showModal();
   if (known) return;
   const target = editing;
-  const a = await reverseGeocode(lat, lng);
+  const r = await reverseGeocodeFull(lat, lng);
   if (editing !== target) return;
-  $("cand").textContent = a ? "候補: " + a : "候補なし";   // 画面に出すだけ。保存しない
-  if (a && !addrTouched && !$("fAddr").value) $("fAddr").value = lotNumber(a);   // 遅れて届いた候補も、まだ触っていなければ初期値に
+  const a = r.address, farLate = isFarAnswer({ lat, lng }, r.loc);
+  $("cand").textContent = a ? "候補: " + a + (farLate ? FAR_NOTE : "") : "候補なし";   // 画面に出すだけ。保存しない
+  if (a && !farLate && !addrTouched && !$("fAddr").value) $("fAddr").value = lotNumber(a);   // 遅れて届いた候補も、まだ触っていなくて、遠くなければ初期値に
 }
 $("pinCancel").onclick = () => $("pinDlg").close();
 $("pinSave").onclick = async () => {
@@ -799,14 +803,14 @@ function renderSelTag() {   // 窓の住所が、何の答えか。近くに訂�
   if (sel && sel.near) t = (search ? "検索で見つけた住所" : "Google の答え") + "（メモは近くの訂正済みを編集）";
   $("selTag").textContent = t;
 }
-const FAR_M = 30;   // 答えの位置がこれより遠いと、窓の距離の行で知らせる（m）。見立てで、実機では未確認
+function selAnswerFar() { return !!sel && sel.src !== "search" && !!sel.ans && isFarAnswer(sel, sel.ans.loc); }   // 選んだ点の答え（逆引き）が遠いか。検索で見つけた住所は、その位置が答えなので遠くない
 function renderSelMeta() {   // 答えの位置までの距離と、位置の種類。遠いときは赤で知らせる
   let t = "", far = false;
   if (sel) {
     if (sel.src === "search") t = "検索で見つけた位置";
     else if (sel.ans && sel.ans.loc) {
       const d = Math.round(dist(sel, sel.ans.loc));
-      far = d > FAR_M;
+      far = selAnswerFar();
       t = (d < 2 ? "答えの位置とほぼ同じ" : "答えの位置まで " + d + " m") + "（" + (LOC_TYPE_JA[sel.ans.lt] || sel.ans.lt || "種類不明") + "）" + (far ? "。遠い: 別の番地かも・タップで一覧" : "・タップで一覧");
     } else if (sel.cands && sel.cands.length) t = "答えの位置は不明・タップで一覧";
   }
@@ -937,7 +941,7 @@ $("selFix").onclick = () => {
   if (!sel) return;
   const near = sel.near && pins.find(p => p.id === sel.near.id);   // 選んだあとの同期で消えた・変わったときに備えて引き直す
   // 検索結果の住所は位置がおおよそのとき使わない（その点の住所ではないため）。点を逆引きし直す
-  if (near) openPin(near); else openNewPin(sel.lat, sel.lng, sel.approx ? "" : sel.address);
+  if (near) openPin(near); else openNewPin(sel.lat, sel.lng, sel.approx ? "" : sel.address, selAnswerFar());
 };
 $("selClose").onclick = clearSel;
 
