@@ -71,6 +71,9 @@
   #nudge .u { grid-area: 1 / 2; } #nudge .l { grid-area: 2 / 1; } #nudge .c { grid-area: 2 / 2; font-size: 14px; } #nudge .r { grid-area: 2 / 3; } #nudge .d { grid-area: 3 / 2; }
   #usage.warn { background: #fff3cd; color: #8a5300; }
   #usage.hot, #usage.over { background: #fde7e9; color: #b3261e; font-weight: 700; }
+  #yCredit { position: fixed; left: 0; bottom: calc(var(--barH, 60px) + 34px); z-index: 8; pointer-events: none; }   /* Yahoo! の規定のクレジット。HTML・色・大きさは規定のまま変えない。地図の下の端に重ねる（レイアウトは動かさない）。リンクだけ押せる。左下の Google のロゴ（高さ 26px ほど）と重ならないよう、バーの 34px 上 */
+  #yCredit[hidden] { display: none; }
+  #yCredit a { pointer-events: auto; }
   #undo { position: fixed; left: 14px; right: 14px; bottom: calc(var(--barH, 60px) + 157px); z-index: 11; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; border-radius: 10px; background: rgba(32,33,36,.94); color: #fff; font-size: 14px; }   /* 位置を動かしたあと、10 秒だけ「元に戻す」 */
   #undo[hidden] { display: none; }
   #undo button { touch-action: manipulation; flex: none; padding: 6px 12px; font-size: 14px; color: #1a73e8; background: #fff; border: none; border-radius: 8px; }
@@ -129,6 +132,11 @@
   </div>
 </div>
 <div id="map"></div>
+<div id="yCredit" hidden>
+<!-- Begin Yahoo! JAPAN Web Services Attribution Snippet -->
+<span style="margin:15px 15px 15px 15px"><a href="https://developer.yahoo.co.jp/sitemap/">Web Services by Yahoo! JAPAN</a></span>
+<!-- End Yahoo! JAPAN Web Services Attribution Snippet -->
+</div>
 <div id="candDbg" hidden></div>
 <div id="toast" hidden role="status"></div>
 <div id="cross" hidden></div>
@@ -170,6 +178,13 @@
   <label>Google の 1 日の上限（Cloud で決めた数。地図の左上の数え方に使う。この端末内だけに保存）</label>
   <input id="gLimit" type="number" inputmode="numeric" min="1" step="1" placeholder="300">
   <div id="gLimitMsg" style="font-size:13px;color:#555;margin-top:4px"></div>
+  <label>Yahoo! の Client ID（保存すると、現在地の座標が 10 m 動くごとに自動で Yahoo に送られ、現在地の住所を引く。この端末内だけに保存。消すと Google に戻る）</label>
+  <input id="yahooId" type="text" autocapitalize="off" autocorrect="off" autocomplete="off" placeholder="保存済みなら空欄のまま">
+  <div class="row">
+    <button id="yahooClear" class="danger">消す（Google に戻す）</button>
+    <button id="yahooSave" class="primary">保存</button>
+  </div>
+  <div id="yahooMsg" style="font-size:13px;color:#555;margin-top:8px"></div>
   <label>手動バックアップ</label>
   <div class="row" style="margin-top:0">
     <button id="exportBtn">書き出し</button>
@@ -396,8 +411,8 @@ function readUsage() {
   let u = null;
   try { u = JSON.parse(localStorage.getItem("gUsage") || "null"); } catch (e) { u = null; }
   const day = usageDay();
-  if (!u || typeof u !== "object" || u.day !== day) return { day, geocode: 0, mapLoad: 0, limitAt: 0 };   // 日が変わったら 0 から
-  return { day, geocode: Number(u.geocode) || 0, mapLoad: Number(u.mapLoad) || 0, limitAt: Number(u.limitAt) || 0 };
+  if (!u || typeof u !== "object" || u.day !== day) return { day, geocode: 0, mapLoad: 0, limitAt: 0, yahoo: 0 };   // 日が変わったら 0 から
+  return { day, geocode: Number(u.geocode) || 0, mapLoad: Number(u.mapLoad) || 0, limitAt: Number(u.limitAt) || 0, yahoo: Number(u.yahoo) || 0 };
 }
 function writeUsage(u) { try { localStorage.setItem("gUsage", JSON.stringify(u)); } catch (e) {} }
 function bumpUsage(kind) { try { const u = readUsage(); u[kind] += 1; writeUsage(u); renderUsage(); } catch (e) {} }   // 数えるのは付随の機能。失敗しても、地図や住所の問い合わせを止めない
@@ -410,7 +425,7 @@ function usageState(u, limit, now) {   // ok / warn（7 割） / hot（9 割） 
 function usageSummary() {   // 設定の窓に出す。数えが壊れていても、窓が開かなくならないよう、失敗したら空にする
   try {
     const u = readUsage();
-    return "今日（太平洋時間 " + u.day + "）: 住所 " + u.geocode + " 回・地図 " + u.mapLoad + " 回。日本時間の 16〜17 時ごろに 0 に戻る";
+    return "今日（太平洋時間 " + u.day + "）: 住所 " + u.geocode + " 回・地図 " + u.mapLoad + " 回" + (u.yahoo ? "・Yahoo 住所 " + u.yahoo + " 回（Yahoo の上限は 1 日 5 万回）" : "") + "。この数えは、日本時間の 16〜17 時ごろに 0 に戻る（Google の 1 日の区切り）";
   } catch (e) { return ""; }
 }
 function renderUsage() {
@@ -418,7 +433,7 @@ function renderUsage() {
   try {
     const u = readUsage(), limit = usageLimit(), st = usageState(u, limit);
     usageEl.className = st;
-    usageEl.textContent = (st === "over" ? "Google が上限を返した " : "Google ") + "住所 " + u.geocode + "/" + limit + " 地図 " + u.mapLoad;
+    usageEl.textContent = (st === "over" ? "Google が上限を返した " : "Google ") + "住所 " + u.geocode + "/" + limit + " 地図 " + u.mapLoad + (u.yahoo ? " ・ Yahoo 住所 " + u.yahoo : "");
   } catch (e) {}
 }
 async function geocodeCounted(req) {   // 住所の問い合わせは、全部ここを通す（数えるため）
@@ -436,6 +451,120 @@ $("gLimit").addEventListener("change", () => {   // 設定の窓: Cloud で決�
   renderUsage();
 });
 // ---- end usage ----
+
+// ---- yahoo: 現在地の自動の住所引きを Yahoo! リバースジオコーダで行う（試し。2026-12-26。DESIGN.md の同名の節） ----
+// 目的: Google の 1 日の上限（300 回）を、オレンジの点を選んだときの問い合わせに残す。歩くと 10 m・5 秒ごとに自動で引くので、1 時間で数百回になりうる。
+// 使う条件: 設定の窓に Yahoo の Client ID を保存したときだけ。消せば、これまでどおり Google に戻る。Client ID は、この端末の localStorage にだけ置く（リポにも同期にも入れない）。
+// 使うのは見出し（現在地の想定住所）だけ。オレンジの点・訂正・検索は Google のまま。Yahoo の逆引きは街区までで、枝番は返さない（地番で呼ぶ町では町名まで）。答えの位置も返さない（loc は null）。
+// 区・市町村の名前（comps）は、Yahoo の city から作る（yahooArea）。作らないと、見出しの整形が文字からの推測になり、一部の市町村で地名が崩れる。
+// 送るもの: Client ID を保存すると、現在地の座標が、10 m 動くごと・5 秒以上あけて（失敗のあとは、動いていなくても 5 秒以上あけて送り直す）、Client ID と一緒に Yahoo に自動で送られる（保存するまでは、自動では何も送らない。設定の窓の文言にも書く）。
+// 呼び方: ブラウザからの fetch は CORS で止まる（Yahoo が許していない）。文書にある JSONP（callback）で読む。<script> を差し込み、先方のスクリプトを実行する形（Google 地図の読み込みと同じ種類の信頼）。
+// 規約: 答えは保存しない（画面の変数だけ）。クレジットは規定の HTML のまま（yCredit。Client ID があるときだけ出す）。
+// 失敗: 1 回の失敗では Google に回さない（枠を使わない）。そのあと、次の位置の更新（5 秒以上あと）でもう一度 Yahoo で引く。続けて YAHOO_FAIL_MAX 回失敗したら、YAHOO_COOL_MS のあいだ Google で引く（Client ID の間違いや通信の不調で、見出しが取れないままにならないように）。
+const YAHOO_REV = "https://map.yahooapis.jp/geoapi/V1/reverseGeoCoder";
+const YAHOO_ID_RE = /^[A-Za-z0-9_=.\-]{8,200}$/;   // Client ID の形（英数字と - _ = .）。URL に入れるので、これ以外は受けない
+const YAHOO_TIMEOUT_MS = 8000;
+const YAHOO_FAIL_MAX = 3, YAHOO_COOL_MS = 5 * 60 * 1000;
+let yahooFails = 0, yahooBlockedUntil = 0, yahooSeq = 0;
+function yahooId() {
+  let v = "";
+  try { v = (localStorage.getItem("yahooId") || "").trim(); } catch (e) {}
+  return YAHOO_ID_RE.test(v) ? v : "";
+}
+function yahooOn() { return !!yahooId() && Date.now() >= yahooBlockedUntil; }
+function yahooRevUrl(lat, lng, id, cb) {
+  return YAHOO_REV + "?lat=" + lat.toFixed(7) + "&lon=" + lng.toFixed(7) + "&output=json&callback=" + cb + "&appid=" + encodeURIComponent(id);
+}
+function loadJsonp(url, cb) {   // <script> を差し込んで、callback に渡る値を返す。読み込み失敗・時間切れは reject
+  return new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    let done = false, timer = 0;
+    const end = (ok, v) => {
+      if (done) return;
+      done = true; clearTimeout(timer);
+      if (ok) delete window[cb]; else window[cb] = () => {};   // 遅れて届いたスクリプトが、消えた関数を呼んで落ちないように
+      s.remove();
+      if (ok) resolve(v); else reject(v);
+    };
+    window[cb] = j => end(true, j);
+    s.onerror = () => end(false, new Error("script"));   // 403（Client ID が違う）などの HTTP エラーも、ここに来る
+    timer = setTimeout(() => end(false, new Error("timeout")), YAHOO_TIMEOUT_MS);
+    s.src = url;
+    document.head.appendChild(s);
+  });
+}
+function parseYahooRev(j) {   // → { status: "ok" | "none" | "error", address }。none = 答えがない（海上など。失敗ではない）
+  if (!j || typeof j !== "object") return { status: "error", address: "" };
+  if (j.Error) return { status: Number(j.Error.Code) === 204 ? "none" : "error", address: "" };
+  if (!j.ResultInfo && !j.Feature) return { status: "error", address: "" };   // 想定の形でない応答は、「答えなし」に混ぜず、失敗として数える
+  const code = Number(j.ResultInfo && j.ResultInfo.Status !== undefined ? j.ResultInfo.Status : 200);
+  if (code === 204) return { status: "none", address: "" };
+  if (code !== 200) return { status: "error", address: "" };
+  const p = j.Feature && j.Feature[0] && j.Feature[0].Property;
+  const a = p && typeof p.Address === "string" ? p.Address.trim() : "";
+  const c = p && Array.isArray(p.AddressElement) ? p.AddressElement.find(e => e && e.Level === "city") : null;   // 「横浜市中区」「佐波郡玉村町」のように 1 つの文字列で来る
+  return { status: a ? "ok" : "none", address: a, city: c && typeof c.Name === "string" ? c.Name : "" };
+}
+function yahooArea(city) {   // Yahoo の city の名前から、見出しの「区・市町村」を作る（Google の構造から取る areaFromComponents と同じ答えにする）。政令市の区は区だけ（横浜市中区 → 中区）、郡は郡の後ろの町村（佐波郡玉村町 → 玉村町）、それ以外はそのまま
+  const n = (city || "").normalize("NFKC").trim();
+  const m = n.match(DESIGNATED_CITY);
+  if (m) { const w = n.slice(m[0].length); return /区$/.test(w) ? w : n; }   // 区が付かない（政令市の市全体）ときは市名のまま
+  const gun = n.match(/^.+?郡(.+[町村])$/);
+  return gun ? gun[1] : n;
+}
+async function reverseYahoo(lat, lng) {   // reverseGeocodeFull と同じ形の {address, comps, loc, locType, cands}。失敗は空の答え（Google へは回さない）
+  const empty = { address: "", comps: [], loc: null, locType: "", cands: [] };
+  const id = yahooId();
+  if (!id) return empty;
+  bumpUsage("yahoo");
+  try {
+    const cb = "__yj" + (++yahooSeq);
+    const p = parseYahooRev(await loadJsonp(yahooRevUrl(lat, lng, id, cb), cb));
+    if (p.status === "error") throw new Error("shape");
+    yahooFails = 0;
+    if (p.status === "none") return empty;
+    return { address: p.address, comps: p.city ? [{ long_name: yahooArea(p.city), types: ["locality"] }] : [], loc: null, locType: "", cands: [{ types: "yahoo", lt: "", d: null, full: p.address, chosen: true }] };   // comps は区・市町村の名前だけ（見出しの整形に使う。取れなければ文字から推測する予備に落ちる）
+  } catch (e) {
+    if (yahooId() !== id || Date.now() < yahooBlockedUntil) return empty;   // 古い呼び出しの、遅れて届いた失敗（ID を替えた・消した・すでに Google に切り替えたあと）は、数えない
+    yahooFails++;
+    lastGeocodePos = null;   // 次の位置の更新（5 秒以上あと）で、動いていなくても引き直す。続けて失敗すれば、下で Google に切り替わる
+    if (yahooFails >= YAHOO_FAIL_MAX) {
+      yahooFails = 0; yahooBlockedUntil = Date.now() + YAHOO_COOL_MS;
+      try { showToast("Yahoo が続けて応答しない（Client ID の違いか、通信できない）。5 分間は Google で住所を引く"); } catch (e2) {}
+    }
+    return empty;
+  }
+}
+async function reverseHere(lat, lng) {   // 現在地の自動の住所引き。Client ID があれば Yahoo、なければ（続けて失敗した 5 分間も）Google
+  return yahooOn() ? reverseYahoo(lat, lng) : reverseGeocodeFull(lat, lng);
+}
+function renderYahooCredit() { $("yCredit").hidden = !yahooId(); }   // Client ID があるとき（Yahoo を使う設定のとき）だけ、クレジットを出す
+function renderYahooDlg() {   // 設定の窓を開いたとき
+  $("yahooId").value = "";   // 保存済みの Client ID は画面に出さない
+  $("yahooMsg").textContent = !yahooId() ? "未設定。現在地の住所は Google で引いている"
+    : yahooOn() ? "保存済み。現在地の住所は Yahoo で引いている（変えるときだけ入れ直す）"
+    : "保存済み。ただし Yahoo が続けて応答しないので、いまは Google で引いている（5 分たつと Yahoo をもう一度試す。Client ID が違っていないか確かめてほしい）";
+}
+$("yahooSave").onclick = () => {
+  const v = $("yahooId").value.trim();
+  if (!YAHOO_ID_RE.test(v)) { $("yahooMsg").textContent = "形が違う（英数字と - _ = . の 8〜200 字）。Yahoo の管理画面の Client ID をそのまま貼ってほしい"; return; }
+  try { localStorage.setItem("yahooId", v); } catch (e) { $("yahooMsg").textContent = "保存できなかった"; return; }
+  yahooFails = 0; yahooBlockedUntil = 0;
+  lastGeocodeAt = 0; lastGeocodePos = null;   // 次の位置の更新で、すぐ引き直す
+  $("yahooId").value = "";
+  $("yahooMsg").textContent = "保存した。次の位置の更新から、現在地の座標を Yahoo に送って住所を引く（Google の枠は使わない）";
+  renderYahooCredit(); renderUsage();
+};
+$("yahooClear").onclick = () => {
+  try { localStorage.removeItem("yahooId"); } catch (e) {}
+  yahooFails = 0; yahooBlockedUntil = 0;
+  lastGeocodeAt = 0; lastGeocodePos = null;
+  $("yahooId").value = "";
+  $("yahooMsg").textContent = "消した。現在地の住所は Google で引く（もとどおり）";
+  renderYahooCredit(); renderUsage();
+};
+renderYahooCredit();
+// ---- end yahoo ----
 
 // ---- current location ----
 function onPos(p) {
@@ -455,11 +584,11 @@ function onPos(p) {
   renderHere();   // 歩いたぶん、現在地からの距離と点線を更新する
   const now = Date.now();
   const moved = !lastGeocodePos || dist(me, lastGeocodePos) > 10;
-  if (geocoder && moved && now - lastGeocodeAt > 5000) {
+  if ((geocoder || yahooOn()) && moved && now - lastGeocodeAt > 5000) {
     lastGeocodeAt = now; lastGeocodePos = { ...me };
     const accAsked = me.acc;   // 「付近」かどうかは、問い合わせた時点の精度で決める（返事が来るまでに変わりうる）
     const askedPos = { lat: me.lat, lng: me.lng };   // どこで引いた住所かを覚える（コピーするとき、いまの場所と離れていないか見る）
-    reverseGeocodeFull(me.lat, me.lng).then(r => {
+    reverseHere(me.lat, me.lng).then(r => {
       if (r.address) {
         curAddr = r.address; curAddrPos = askedPos;
         lastCands = r.cands || []; renderCands();
@@ -480,7 +609,7 @@ function onPosErr(e) {
 
 // ---- cands: Google が返した答えの一覧を、見出し（現在地の点の答え）か、選んだ点の住所（オレンジの点の答え）を押すと出す（確認用） ----
 // 「その住所が、なぜその番地になったか」を見るための表示（見出し・選んだ点のどちらも）。答えの位置までの距離・位置の種類（ROOFTOP など）・答えの種類・住所を出し、住所に選んだ答えを緑にする。
-// 画面を開いている間だけ（保存しない・問い合わせを増やさない。見出しと同じ 1 回の答えを使う）。見出しの住所と同じ扱いで、Google の答えを画面に出すだけ
+// 画面を開いている間だけ（保存しない・問い合わせを増やさない。見出しと同じ 1 回の答えを使う）。見出しの住所と同じ扱いで、Google の答えを画面に出すだけ（Yahoo の Client ID を保存しているときの見出しは、Yahoo の答えが 1 件。yahoo の節）
 let candsShown = false, candsSrc = "here", lastCands = [];   // candsSrc: "here" = 見出し（現在地の点）、"sel" = 選んだ点（オレンジ）
 function renderCands() {
   const el = $("candDbg");
@@ -490,9 +619,10 @@ function renderCands() {
   el.textContent = "";
   const list = candsSrc === "sel" ? (sel.cands || []) : lastCands;
   const who = candsSrc === "sel" ? "選んだ点（オレンジ）" : "現在地（GPS）の点";
+  const by = list.some(c => c.types === "yahoo") ? "Yahoo" : "Google";   // 見出し（現在地の点）の答えは、Yahoo のことがある
   const h = document.createElement("div");
   h.className = "meta";
-  h.textContent = list.length ? who + "で Google が返した答え " + list.length + " 件（緑 = 住所に選んだ答え / 距離は問い合わせた点から / タップで閉じる）"
+  h.textContent = list.length ? who + "で " + by + " が返した答え " + list.length + " 件（緑 = 住所に選んだ答え / 距離は問い合わせた点から / タップで閉じる）"
     : candsSrc === "sel" && sel.src === "search" ? "検索で見つけた住所なので、答えの一覧はありません（タップで閉じる）" : who + "の答えは、まだありません（タップで閉じる）";
   el.appendChild(h);
   list.forEach((c, i) => {
@@ -511,7 +641,7 @@ $("candDbg").addEventListener("click", () => { candsShown = false; renderCands()
 // ---- here: 見出しの住所（現在地の最寄り住所）を、地図の上にも出す ----
 // 見出しの住所が、地図のどの点の住所かが分かるように、次の 3 つを地図に出す:
 //   ① 住所の文字（緑の箱。見出しと同じ文字）、② 現在地（青い点。これまでどおり）、③ その住所の位置（緑の点）
-// ③ は、Google が答えた住所の位置（geometry.location）。問い合わせた点（現在地）ではなく、「Google はこの住所をここにあると言っている」という点。
+// ③ は、Google が答えた住所の位置（geometry.location）。問い合わせた点（現在地）ではなく、「Google はこの住所をここにあると言っている」という点。Yahoo の答えには位置がないので、そのときは問い合わせた点に置き、おおよそ扱いにする。
 // 現在地から③へ細い点線を引き、箱には現在地からの距離を出す。位置が建物の位置（ROOFTOP）でないときは「位置はおおよそ」。
 // 画面の中だけ（保存しない・問い合わせを増やさない。見出しと同じ答えを使う）。見出しの住所が変わる・取れなくなるのと同じ所で、更新・外す
 let hereInfo = null, hereLabel = null, hereLine = null, HereLabel = null;   // hereInfo: { pos, text, near, approx }
@@ -1416,7 +1546,7 @@ async function sync() {
     if (syncAgain) { syncAgain = false; sync(); }
   }
 }
-function openSyncDlg() {   // 設定の窓（同期・ゼンリンのURL・自分の区・Google の上限・手動バックアップ）
+function openSyncDlg() {   // 設定の窓（同期・ゼンリンのURL・自分の区・Google の上限・Yahoo の Client ID・手動バックアップ）
   $("ghRepo").value = localStorage.getItem("ghRepo") || "nevrs/address-app-data";
   $("ghToken").value = "";
   $("zenUrl").value = "";   // 保存済みの URL は画面に出さない
@@ -1424,12 +1554,13 @@ function openSyncDlg() {   // 設定の窓（同期・ゼンリンのURL・自�
   $("homeMsg").textContent = "";
   $("gLimit").value = localStorage.getItem("gLimit") || "";
   $("gLimitMsg").textContent = usageSummary();
+  renderYahooDlg();
   $("zenMsg").textContent = localStorage.getItem("zenUrl") ? "保存済み（変えるときだけ入れ直す）" : "未設定";
   if (!$("syncDlg").open) $("syncDlg").showModal();
 }
 $("syncBtn").onclick = openSyncDlg;
 $("syncClose").onclick = () => $("syncDlg").close();
-$("syncDlg").addEventListener("close", () => { $("zenUrl").value = ""; $("ghToken").value = ""; });   // 貼った URL・トークンを画面の中身に残さない
+$("syncDlg").addEventListener("close", () => { $("zenUrl").value = ""; $("ghToken").value = ""; $("yahooId").value = ""; });   // 貼った URL・トークン・Client ID を画面の中身に残さない
 $("syncSave").onclick = () => {
   const r = $("ghRepo").value.trim();
   const t = $("ghToken").value.trim() || localStorage.getItem("ghToken") || "";
