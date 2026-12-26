@@ -858,21 +858,22 @@ async function openPin(pin) {
 const FAR_M = 30;   // 答えの位置が、問い合わせた点からこれより遠いとき（m）: 窓の距離の行で知らせ、訂正の窓の初期値には入れない。見立てで、実機では未確認
 function isFarAnswer(from, loc) { return !!loc && dist(from, loc) > FAR_M; }
 const FAR_NOTE = "（遠いので、初期値には入れていない）";
-async function openNewPin(lat, lng, known, far) {   // known: 選択時に取得済みの住所（あれば再取得しない）。far: その答えが遠い（本人の指示 2026-12-23: 遠いときは初期値にしない）→ 候補として出すだけで、「正しい住所」には入れない
+const LOT_HOLD_NOTE = "（入れた番地とは別の土地かもしれないので、初期値には入れていない）";   // 検索で、入れた番地が見つからず、近い番地・町の位置を出したとき（lotNote）。その点を逆引きした答えは、入れた番地ではない
+async function openNewPin(lat, lng, known, far, holdNote) {   // known: 選択時に取得済みの住所（あれば再取得しない）。far: その答えが遠い（本人の指示 2026-12-23: 遠いときは初期値にしない）→ 候補として出すだけで、「正しい住所」には入れない。holdNote: 同じく初期値に入れない別の理由（上の LOT_HOLD_NOTE）。逆引きし直した答えも入れない
   editing = { id: null, lat, lng };
   addrTouched = false;
-  $("fAddr").value = known && !far ? lotNumber(known) : "";   // 候補の番地と枝番を、初期値に入れておく（直してから保存できる）
+  $("fAddr").value = known && !far && !holdNote ? lotNumber(known) : "";   // 候補の番地と枝番を、初期値に入れておく（直してから保存できる）
   setStatus(DEFAULT_STATUS); $("fMemo").value = "";
   $("pinDelete").style.display = "none";
-  $("cand").textContent = known ? "候補: " + known + (far ? FAR_NOTE : "") : "住所候補を取得中";
+  $("cand").textContent = known ? "候補: " + known + (far ? FAR_NOTE : holdNote || "") : "住所候補を取得中";
   $("pinDlg").showModal();
   if (known) return;
   const target = editing;
   const r = await reverseGeocodeFull(lat, lng);
   if (editing !== target) return;
   const a = r.address, farLate = isFarAnswer({ lat, lng }, r.loc);
-  $("cand").textContent = a ? "候補: " + a + (farLate ? FAR_NOTE : "") : "候補なし";   // 画面に出すだけ。保存しない
-  if (a && !farLate && !addrTouched && !$("fAddr").value) $("fAddr").value = lotNumber(a);   // 遅れて届いた候補も、まだ触っていなくて、遠くなければ初期値に
+  $("cand").textContent = a ? "候補: " + a + (farLate ? FAR_NOTE : holdNote || "") : "候補なし";   // 画面に出すだけ。保存しない
+  if (a && !farLate && !holdNote && !addrTouched && !$("fAddr").value) $("fAddr").value = lotNumber(a);   // 遅れて届いた候補も、まだ触っていなくて、遠くなければ初期値に
 }
 $("pinCancel").onclick = () => $("pinDlg").close();
 $("pinSave").onclick = async () => {
@@ -902,7 +903,7 @@ $("pinDelete").onclick = async () => {
 };
 
 // ---- selected point (長押し・検索結果で選んだ場所。住所を出して訂正に進める) ----
-let sel = null, selMarker = null, selSeq = 0;   // sel: {lat, lng, address, approx, near, query, origin, src, ans, cands}（src: search | point。ans: Google が答えた住所の位置。cands: 答えの一覧。ans・cands は画面の中だけ）
+let sel = null, selMarker = null, selSeq = 0;   // sel: {lat, lng, address, approx, near, query, origin, src, ans, cands, lotNote}（src: search | point。ans: Google が答えた住所の位置。cands: 答えの一覧。ans・cands は画面の中だけ。lotNote: 検索で入れた番地が見つからなかったときの断り書き。src が search のあいだだけ出す）
 let moveTimer = null, nudgePad = null;
 function syncNudgePad() { if (nudgePad) nudgePad.hidden = !sel; }   // 微調整の十字ボタンは、選んだ場所があるときだけ
 // 選んだ点があるあいだ、見出し（想定現在地住所）と緑の表示を補足に下げる。主役は、選んだ点（オレンジ）の住所。選んだ点が変わる・閉じるたびに呼ぶ
@@ -969,18 +970,19 @@ function clearSel() {
 }
 function renderSelNote() {
   const notes = [];
+  if (sel.lotNote && sel.src === "search") notes.push(sel.lotNote);   // 動かしたあと（src = point）は、検索の答えではなくなるので出さない。「戻」で検索の答えに戻れば、また出る
   if (sel.near) notes.push("この近くに訂正済み: " + displayAddress(sel.near));
   if (sel.approx) notes.push("位置はおおよそ。正確な場所は長押しで選べる");
   $("selNote").textContent = notes.join(" / ");
 }
-async function selectPoint(lat, lng, known, approx, query) {   // known: 住所が分かっていれば渡す（検索結果）。query: 検索で入れた文字
+async function selectPoint(lat, lng, known, approx, query, lotNote) {   // known: 住所が分かっていれば渡す（検索結果）。query: 検索で入れた文字。lotNote: 入れた番地が見つからなかったときの断り書き（検索だけ）
   const seq = ++selSeq;
   if (picked) clearPick();   // 文字（保存した訂正）の選びとは、同時に持たない（選びの帯と、選んだ場所の窓が同時に出ないように）
   $("results").textContent = "";   // どの経路で選んでも検索結果の一覧は閉じる
   const here = { lat, lng };
   const hit = pins.map(p => ({ p, d: dist(here, p) })).filter(x => x.d <= 15).sort((a, b) => a.d - b.d)[0];
   clearTimeout(moveTimer);
-  sel = { lat, lng, address: known || "", approx: !!approx, near: hit ? hit.p : null, query: query || "", origin: { lat, lng, known: known || "", approx: !!approx }, src: known ? "search" : "point", ans: null, cands: [] };   // src: 住所の出どころ（search = 検索の結果、point = この点を逆引き）。ans: Google が答えた住所の位置。cands: 答えの一覧
+  sel = { lat, lng, address: known || "", approx: !!approx, near: hit ? hit.p : null, query: query || "", origin: { lat, lng, known: known || "", approx: !!approx }, src: known ? "search" : "point", ans: null, cands: [], lotNote: lotNote || "" };   // src: 住所の出どころ（search = 検索の結果、point = この点を逆引き）。ans: Google が答えた住所の位置。cands: 答えの一覧
   if (!selMarker) {
     selMarker = new google.maps.Marker({ map, zIndex: 999, draggable: true,   // 印は、あとからドラッグして微調整できる
       icon: { path: google.maps.SymbolPath.CIRCLE, scale: 10, fillColor: "#e8710a", fillOpacity: 1, strokeColor: "#fff", strokeWeight: 3 } });
@@ -1071,7 +1073,7 @@ $("selFix").onclick = () => {
   if (!sel) return;
   const near = sel.near && pins.find(p => p.id === sel.near.id);   // 選んだあとの同期で消えた・変わったときに備えて引き直す
   // 検索結果の住所は位置がおおよそのとき使わない（その点の住所ではないため）。点を逆引きし直す
-  if (near) openPin(near); else openNewPin(sel.lat, sel.lng, sel.approx ? "" : sel.address, selAnswerFar());
+  if (near) openPin(near); else openNewPin(sel.lat, sel.lng, sel.approx ? "" : sel.address, selAnswerFar(), sel.lotNote && sel.src === "search" ? LOT_HOLD_NOTE : "");
 };
 $("selClose").onclick = clearSel;
 
@@ -1241,20 +1243,46 @@ function setupLongPress() {
 }
 
 // ---- search (住所検索: Geocoding API。長押しと同じ「選んだ場所」に載せる) ----
-function showResult(r, query) {
+function showResult(r, query, lotNote) {   // lotNote: 入れた番地が見つからなかったときの断り書き。あるときは、位置を「おおよそ」にする（その番地の位置ではないため。訂正の初期値にも入れない）
   viewManual = true;   // 検索で動かした地図。選んだ場所を閉じたあとも、この場所を外の地図で開く
   const loc = r.geometry.location, lat = loc.lat(), lng = loc.lng(), lt = r.geometry.location_type;
   if (lt === "ROOFTOP" || lt === "RANGE_INTERPOLATED") { map.setCenter({ lat, lng }); map.setZoom(18); }
   else if (r.geometry.viewport) map.fitBounds(r.geometry.viewport);
   else { map.setCenter({ lat, lng }); map.setZoom(16); }
   $("results").textContent = "";
-  if (moving) return;   // 移動モードの間の検索は、地図を探した場所へ動かすだけ（そこへ十字を合わせて「決定」）
-  selectPoint(lat, lng, cleanAddr(r.formatted_address), lt !== "ROOFTOP", query);
+  if (moving) { if (lotNote) showToast(lotNote); return; }   // 移動モードの間の検索は、地図を探した場所へ動かすだけ（そこへ十字を合わせて「決定」）。入れた番地の位置ではないときは、断り書きだけ出す（窓は開かない）
+  selectPoint(lat, lng, cleanAddr(r.formatted_address), lt !== "ROOFTOP" || !!lotNote, query, lotNote);
 }
 function resultsMsg(text) {
   const d = document.createElement("div");
   d.className = "none"; d.textContent = text;
   $("results").replaceChildren(d);
+}
+// 入れた番地が見つからないとき、枝番「-1」を付けて 1 回だけ探し直し、近い番地を出す（2026-12-27、本人の要望）。
+// 地番の町では、土地が分けられて親番（123）が無くなり、枝番（123-1）だけが残っていることがある。親番で探すと、Google は町だけの答え（番地なし）を返すか、何も返さない。
+// 町だけの位置は、番地を探すときには役に立たない。探し直しても番地まで出なければ、元の答え（町の位置）に「番地までは見つからなかった」と明記して出す。
+// 探し直すのは、枝番のない番地（数字 1〜5 桁で終わる入力）で、答えのどれにも番地がなかったときだけ。1 回の検索で Google への問い合わせは最大 2 回
+// 近似の答えの条件: 番地が、入れた数字の枝番（123 に対する 123-1・123-12・123番地1）であること。丁目の数字を番地と取り違えた答え（「ダミー町2」に対する「2丁目1」）は採らない
+// 番地として扱わない末尾の数字: すぐ前が数字・ハイフン・「の」・「）」（枝番の続き・郵便番号・電話番号。空白で区切った数字も同じ）、または「123番地」「8番」のあと（2 組目の数字）。
+//   「2丁目8」の 8 は番地（前が「丁目」）。答えのどれかが、道路・施設・建物・駅（NON_ADDRESS_TYPES）のときも探し直さない（「国道16」のような入力に、番地の断り書きを付けない）
+const NON_ADDRESS_TYPES = ["route", "establishment", "point_of_interest", "premise", "subpremise", "transit_station", "train_station", "bus_station", "airport", "park"];
+function lotTail(q) {   // 入れた文字の終わりの、枝番のない番地: { pre: その前の文字, n: 数字 }。なければ null
+  const m = normalizeForCopy(q).match(/^(.*?)(\d{1,5})(?:番地|番)?$/);
+  if (!m) return null;
+  const pre = m[1].replace(/\s+$/, "");
+  if (/[\d)）\-の]$/.test(pre) || /\d(?:番地|番)$/.test(pre)) return null;
+  return { pre: m[1], n: m[2] };
+}
+function parentLotOf(q) { const t = lotTail(q); return t ? t.n : ""; }
+function branchQuery(q) { const t = lotTail(q); return t ? t.pre + t.n + "-1" : ""; }
+function lotOfResult(r) { return normalizeForCopy(lotNumber(cleanAddr(r.formatted_address), r.address_components || [])); }
+function isBranchOf(r, n) { return new RegExp("(?:^|[^\\d-])" + n + "(?:-|の|番地|番)\\d").test(lotOfResult(r)); }   // n は数字だけ（lotTail が取る）
+function isAddressAnswer(r) { return !(r.types || []).some(t => NON_ADDRESS_TYPES.includes(t)); }
+async function branchResults(req, q, n) {   // { list: 近い番地の答え, err: 上限・通信などの失敗（見つからない = ZERO_RESULTS は失敗ではない）なら、その中身 }
+  try {
+    const { results } = await geocodeCounted({ ...req, address: branchQuery(q) });
+    return { list: (results || []).filter(r => isBranchOf(r, n)), err: null };
+  } catch (err) { return { list: [], err: err && err.code === "ZERO_RESULTS" ? null : (err || {}) }; }
 }
 $("searchForm").onsubmit = async e => {
   e.preventDefault();
@@ -1272,22 +1300,34 @@ $("searchForm").onsubmit = async e => {
   const req = { address: q, region: "jp", componentRestrictions: { country: "JP" } };
   const b = map.getBounds();
   if (b) req.bounds = b;   // いま見ている範囲を優先（絞り込みではない）
-  let results;
+  const n = parentLotOf(q);
+  let results, lotNote = "";
   try {
     ({ results } = await geocodeCounted(req));
   } catch (err) {
-    resultsMsg(err && err.code === "ZERO_RESULTS" ? "見つからない" : "検索できない（" + ((err && (err.code || err.message)) || "不明") + "）");
-    return;
+    if (!n || !err || err.code !== "ZERO_RESULTS") {
+      resultsMsg(err && err.code === "ZERO_RESULTS" ? "見つからない" : "検索できない（" + ((err && (err.code || err.message)) || "不明") + "）");
+      return;
+    }
+    results = [];   // 何も返らなかった。番地を探し直す（下）
+  }
+  if (n && (results || []).every(isAddressAnswer) && !(results || []).some(r => lotOfResult(r))) {   // 番地まで出た答えがない（道路・施設などの答えは除く）
+    resultsMsg("「" + n + "」の番地は見つからない。近い番地（" + n + "-1）を探している");
+    const alt = await branchResults(req, q, n);
+    if (alt.list.length) { results = alt.list; lotNote = "「" + n + "」は見つからなかった。近い番地を出している（入れた番地とは別の土地）"; }
+    else if (alt.err && !(results && results.length)) { resultsMsg("検索できない（" + (alt.err.code || alt.err.message || "不明") + "）"); return; }
+    else if (results && results.length) lotNote = alt.err ? "「" + n + "」の番地は調べられなかった（通信か上限）。出ているのは町の位置まで" : "「" + n + "」の番地までは見つからなかった。出ているのは町の位置まで";
   }
   if (!results || !results.length) { resultsMsg("見つからない"); return; }   // reject ではなく空で返る場合の保険
   results = results.slice(0, 5);
-  if (results.length === 1) { showResult(results[0], q); return; }
+  if (results.length === 1) { showResult(results[0], q, lotNote); return; }
   const rows = results.map(r => {
     const d = document.createElement("div");
     d.textContent = cleanAddr(r.formatted_address);
-    d.onclick = () => showResult(r, q);
+    d.onclick = () => showResult(r, q, lotNote);
     return d;
   });
+  if (lotNote) { const h = document.createElement("div"); h.className = "none"; h.textContent = lotNote; rows.unshift(h); }   // 一覧の先頭に断り書き（行を選ぶ前に分かるように）
   $("results").replaceChildren(...rows);
 };
 $("q").addEventListener("input", () => { if (!$("q").value) $("results").textContent = ""; });
