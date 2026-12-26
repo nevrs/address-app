@@ -138,7 +138,7 @@
   <div class="barRow">
     <button id="locate" class="primary">現在地</button>
     <button id="syncBtn">同期</button>
-    <button id="bingBtn">Bing↗</button>
+    <button id="appleBtn">Apple↗</button>
     <button id="yahooBtn">Yahoo↗</button>
     <button id="zenBtn">ゼンリン↗</button>
   </div>
@@ -1162,14 +1162,15 @@ $("searchForm").onsubmit = async e => {
 };
 $("q").addEventListener("input", () => { if (!$("q").value) $("results").textContent = ""; });
 
-// ---- 外の地図（Bing・Yahoo!マップを別のタブで開く。建物ごとの番号は、Bing と、番地で呼ぶ町の Yahoo のブラウザ版に出る。2026-12-13 に訂正） ----
-// Bing: 埋め込み（/maps/embed）は iPhone の Safari だと Bing 側のエラー（BM is not defined）で真っ白になるため使わない。
-//   目印（sp=point...）を付けると画面の下半分を覆う案内が開いて番号が隠れるので付けない。開いた地点が地図の中央になる。
+// ---- 外の地図（Apple マップ・Yahoo!マップを別のタブで開く。Bing↗ は 2026-12-26 に外した） ----
+// Apple マップ: 公式「Adopting unified Maps URLs」（iOS 18.4 以降）の /frame に、中心の座標と幅（span。度）を渡して開くだけ。
+//   0.001 度は約 100 m で、Yahoo の倍率 19 くらいの見え方。目印は付けない（/place は場所カードが出て、地図を覆うおそれがある。実機では未確認）。
+//   iPhone は maps.apple.com を開くと、ブラウザを通らず Maps のアプリを起動するはず（実機では未確認）。iOS 18.4 より古い iPhone の動きも未確認。
 // Yahoo!マップ: 地図を表示する API（JavaScript マップ API など）は 2020-10-31 に終了している。URL で位置と倍率を渡して開くだけ
 //   iPhone は、Yahoo!マップのアプリが担当する道（map.yahoo.co.jp の / や /place など）を開くと、ブラウザを通らずアプリを起動する。
 //   旧い形の /maps は担当外なので、ブラウザで開くはず（実機では未確認）。そのあと Yahoo が /place?lat=…&lon=…&zoom=19 に付け替える（z は新しい zoom より 2 大きい: z=21 → zoom=19）
-function bingUrl(lat, lng) {
-  return "https://www.bing.com/maps?cp=" + lat.toFixed(6) + "%7E" + lng.toFixed(6) + "&lvl=20&style=r&cc=jp";
+function appleUrl(lat, lng) {
+  return "https://maps.apple.com/frame?center=" + lat.toFixed(6) + "," + lng.toFixed(6) + "&span=0.001,0.001";
 }
 function yahooUrl(lat, lng) {
   return "https://map.yahoo.co.jp/maps?lat=" + lat.toFixed(6) + "&lon=" + lng.toFixed(6) + "&z=21&mode=map&type=scroll";
@@ -1252,7 +1253,7 @@ function openExternalMap(urlOf) {
   copyForMap();
   window.open(urlOf(t.lat, t.lng), "_blank", "noopener,noreferrer");   // ボタンを押したときだけ、その地点の座標が相手に渡る
 }
-$("bingBtn").onclick = () => openExternalMap(bingUrl);
+$("appleBtn").onclick = () => openExternalMap(appleUrl);
 $("yahooBtn").onclick = () => openExternalMap(yahooUrl);
 
 // ---- ゼンリンスマート地図（自分の契約の URL を端末に置いて、1回で開く） ----
