@@ -65,6 +65,8 @@
   #baseCtl .credit[hidden] { display: none; }
   #baseCtl .zoomNote { display: block; margin-top: 4px; padding: 2px 6px; background: rgba(255,255,255,.9); border-radius: 4px; font-size: 11px; color: #444; }   /* 倍率（地理院のときだけ）。18 を超えたら「引き伸ばし」 */
   #baseCtl .zoomNote[hidden] { display: none; }
+  #baseCtl .parcelCredit { display: block; margin-top: 4px; margin-left: auto; max-width: 72vw; padding: 2px 6px; background: rgba(255,255,255,.9); border-radius: 4px; font-size: 11px; line-height: 1.35; color: #7a1f12; }   /* 筆の出典と注意（筆を描いているときだけ） */
+  #baseCtl .parcelCredit[hidden] { display: none; }
   #nudge { margin: 8px; display: grid; grid-template-columns: repeat(3, 38px); grid-template-rows: repeat(3, 38px); gap: 3px; pointer-events: none; }   /* 選んだ場所の微調整。空きのマスは、地図の操作の邪魔をしない */
   #nudge[hidden] { display: none; }
   #nudge button { pointer-events: auto; touch-action: manipulation; padding: 0; font-size: 16px; line-height: 1; background: rgba(255,255,255,.92); border: 1px solid #bbb; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
@@ -185,6 +187,9 @@
     <button id="yahooSave" class="primary">保存</button>
   </div>
   <div id="yahooMsg" style="font-size:13px;color:#555;margin-top:8px"></div>
+  <label>筆（土地の区画と地番）の枠と番号（非公開のデータ用リポの parcels/ から読む。トークンが要る。倍率 17 以上で出る。検索でも使う）</label>
+  <label style="display:flex;align-items:center;gap:8px;margin-top:6px;font-weight:400"><input type="checkbox" id="parcelOn" style="width:auto;margin:0"> 地図に出す・検索で使う</label>
+  <div id="parcelMsg" style="font-size:13px;color:#555;margin-top:6px;white-space:pre-line"></div>
   <label>手動バックアップ</label>
   <div class="row" style="margin-top:0">
     <button id="exportBtn">書き出し</button>
@@ -903,7 +908,7 @@ $("pinDelete").onclick = async () => {
 };
 
 // ---- selected point (長押し・検索結果で選んだ場所。住所を出して訂正に進める) ----
-let sel = null, selMarker = null, selSeq = 0;   // sel: {lat, lng, address, approx, near, query, origin, src, ans, cands, lotNote}（src: search | point。ans: Google が答えた住所の位置。cands: 答えの一覧。ans・cands は画面の中だけ。lotNote: 検索で入れた番地が見つからなかったときの断り書き。src が search のあいだだけ出す）
+let sel = null, selMarker = null, selSeq = 0, searchSeq = 0;   // searchSeq: 検索の通し番号（検索を始めるたび・手で選ぶ／閉じる／動かすたびに進む。待っていた検索は、番号が変わっていたらやめる）。 sel: {lat, lng, address, approx, near, query, origin, src, ans, cands, lotNote}（src: search | point。ans: Google が答えた住所の位置。cands: 答えの一覧。ans・cands は画面の中だけ。lotNote: 検索で入れた番地が見つからなかったときの断り書き。src が search のあいだだけ出す）
 let moveTimer = null, nudgePad = null;
 function syncNudgePad() { if (nudgePad) nudgePad.hidden = !sel; }   // 微調整の十字ボタンは、選んだ場所があるときだけ
 // 選んだ点があるあいだ、見出し（想定現在地住所）と緑の表示を補足に下げる。主役は、選んだ点（オレンジ）の住所。選んだ点が変わる・閉じるたびに呼ぶ
@@ -961,7 +966,8 @@ function resetSelAnswer() {   // 答えを待っている間・検索の結果�
 }
 function clearSel() {
   clearSelAns();
-  sel = null; selSeq++;
+  sel = null; selSeq++; searchSeq++;   // 検索の答えを待っていても、選びを閉じたら、あとから届く答えで選び直さない
+  $("results").textContent = "";   // 待っているときの「検索中」の表示も消す
   clearTimeout(moveTimer);   // 動かしたあとの住所の引き直しが待っていても、やめる
   if (selMarker) { selMarker.setMap(null); selMarker = null; }
   $("sel").hidden = true;
@@ -976,7 +982,7 @@ function renderSelNote() {
   $("selNote").textContent = notes.join(" / ");
 }
 async function selectPoint(lat, lng, known, approx, query, lotNote) {   // known: 住所が分かっていれば渡す（検索結果）。query: 検索で入れた文字。lotNote: 入れた番地が見つからなかったときの断り書き（検索だけ）
-  const seq = ++selSeq;
+  const seq = ++selSeq; searchSeq++;   // 手で選んだら、待っている検索の答えで上書きしない（検索の答え自身が選ぶときは、確かめたあとなので影響しない）
   if (picked) clearPick();   // 文字（保存した訂正）の選びとは、同時に持たない（選びの帯と、選んだ場所の窓が同時に出ないように）
   $("results").textContent = "";   // どの経路で選んでも検索結果の一覧は閉じる
   const here = { lat, lng };
@@ -1175,7 +1181,7 @@ function enterMove() {
   if (!picked || !map) return;
   const pin = pins.find(p => p.id === picked.id);
   if (!pin) { clearPick(); return; }   // 選んだあとの同期で消えた
-  moving = { id: picked.id };
+  moving = { id: picked.id }; searchSeq++;   // 待っている検索の答えで、十字の下の地図が動かないように
   map.setCenter({ lat: pin.lat, lng: pin.lng });   // その訂正の位置から始める（そこから十字を動かす）
   showCross(true);
   renderPickBar();
@@ -1246,7 +1252,8 @@ function setupLongPress() {
 function showResult(r, query, lotNote) {   // lotNote: 入れた番地が見つからなかったときの断り書き。あるときは、位置を「おおよそ」にする（その番地の位置ではないため。訂正の初期値にも入れない）
   viewManual = true;   // 検索で動かした地図。選んだ場所を閉じたあとも、この場所を外の地図で開く
   const loc = r.geometry.location, lat = loc.lat(), lng = loc.lng(), lt = r.geometry.location_type;
-  if (lt === "ROOFTOP" || lt === "RANGE_INTERPOLATED") { map.setCenter({ lat, lng }); map.setZoom(18); }
+  if (r.mapZoom) { map.setCenter({ lat, lng }); map.setZoom(r.mapZoom); }   // 筆データの答え: 枠と番号が見える倍率で
+  else if (lt === "ROOFTOP" || lt === "RANGE_INTERPOLATED") { map.setCenter({ lat, lng }); map.setZoom(18); }
   else if (r.geometry.viewport) map.fitBounds(r.geometry.viewport);
   else { map.setCenter({ lat, lng }); map.setZoom(16); }
   $("results").textContent = "";
@@ -1284,10 +1291,108 @@ async function branchResults(req, q, n) {   // { list: 近い番地の答え, er
     return { list: (results || []).filter(r => isBranchOf(r, n)), err: null };
   } catch (err) { return { list: [], err: err && err.code === "ZERO_RESULTS" ? null : (err || {}) }; }
 }
+// 筆データで探す（2026-12-27）: 入れた番地が、Google の答えのどれにも無いとき（町だけの答え・何も返らない）、筆データ（下の「parcels」の節）から、同じ地番の筆を探す。
+// Google への問い合わせは使わない（端末に読み込んだ筆データを引くだけ。初めての地区は、読み込みに数秒かかる）。入れた番地の筆があれば、その代表点を出す。
+// 無ければ、同じ本番の枝違い（123 に対する 123-1・123-2。入れたのが 123-3 なら 123 と 123-1…）を出す。どちらも位置は概略（数十 m ずれうる）なので、位置は「おおよそ」にして、断り書きを付ける。
+// 地区は、入れた文字の町名の部分で決める: 目録の area_name から「大字」と（）の補足を除いた名前が、番地の前の文字の終わりにあるもの（「ダミー町」が、別の町の「ダミー町口」に当たらないように、終わりで比べる）。
+//   いちばん長い名前だけを採る（「…2丁目」を持つ地区と、持たない地区が同じ名前で始まるとき）。同じ地番が複数の区域にあるとき（area_name だけが違う）は、区域ごとに出す
+const PARCEL_CHOME_MAX = 20;   // 入れた番地の先頭の数字がこれ以下なら、丁目かもしれない（近い番地を出すかの判断だけに使う）
+function parcelEnabled() {   // トークンがあって、「出さない」にしていないとき。ghCfg が無い環境（試験）では false
+  try { return typeof ghCfg === "function" && !!ghCfg() && localStorage.getItem("parcelsOff") !== "1"; } catch (e) { return false; }
+}
+const KANJI_DIGIT = { "〇": 0, "一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9 };
+function kanjiNum(k) {   // 「二」→"2"、「十二」→"12"（99 まで）。読めなければ null
+  if (/^[〇一二三四五六七八九]+$/.test(k)) return k.split("").map(c => KANJI_DIGIT[c]).join("");
+  const m = k.match(/^([一二三四五六七八九]?)十([一二三四五六七八九]?)$/);
+  return m ? String((m[1] ? KANJI_DIGIT[m[1]] : 1) * 10 + (m[2] ? KANJI_DIGIT[m[2]] : 0)) : null;
+}
+function parcelNorm(s) { return (s || "").normalize("NFKC").replace(/\s+/g, "").replace(/([〇一二三四五六七八九十]+)丁目/g, (all, k) => { const n = kanjiNum(k); return (n === null ? k : n) + "丁目"; }); }   // 比べるための形: 全角→半角・空白なし・「二丁目」→「2丁目」
+function parcelBase(area) { return parcelNorm(area).replace(/^大字/, "").replace(/[(（].*[)）]$/, ""); }
+function lotTailFull(q) {   // 入れた文字の終わりの番地（枝番つきも）: { pre: その前の文字, lot: "123-4" }。なければ null。続きの数字（「123の4」「123番地4」）は番地とみなさない（lotTail と同じ決まり）
+  const m = normalizeForCopy(q).match(/^(.*?)(\d{1,5}(?:-\d{1,5}){0,2})(?:番地|番)?$/);
+  if (!m) return null;
+  const pre = m[1].replace(/\s+$/, "");
+  if (!pre || /[\d)）\-の]$/.test(pre) || /\d(?:番地|番)$/.test(pre)) return null;   // 前に何もない（番地だけ・郵便番号・電話番号）ものも、番地とはみなさない
+  if (/^\d{3}-\d{4}$/.test(m[2])) return null;   // 郵便番号の形（〒の後ろなど）
+  return { pre: m[1], lot: m[2] };
+}
+function parcelAreaMatches(idx, pre) {   // [{ file, areas: [area_name…], len: 一致した町名の長さ }]
+  const p = parcelNorm(pre);
+  let best = 0;
+  const hits = [];
+  for (const ent of idx.files) for (const a of ent.areas) {
+    const b = parcelBase(a);
+    if (b && p.endsWith(b)) { hits.push({ file: ent.file, a, len: b.length }); if (b.length > best) best = b.length; }
+  }
+  const by = new Map();
+  for (const h of hits) if (h.len === best) { if (!by.has(h.file)) by.set(h.file, { file: h.file, areas: [], len: h.len }); by.get(h.file).areas.push(h.a); }
+  return [...by.values()];
+}
+function parcelPrefixOk(text, len, prefix) {   // 入れた文字の、町名より前の部分が、データの市・区と食い違わないか（同じ町名の別の市の町に当たらないように）。前に何も無い・市区の一部・市区まで、はよい
+  if (!prefix) return true;
+  const PREF = /^(?:北海道|東京都|(?:京都|大阪)府|[^\d都道府県]{2,3}県)/;
+  const p = parcelNorm(text);
+  const b = p.slice(0, Math.max(0, p.length - len)).replace(/大字$/, "").replace(PREF, "");
+  if (!b) return true;
+  const px = parcelNorm(prefix).replace(PREF, "");
+  if (b === px || b.endsWith(px)) return true;
+  const k = px.lastIndexOf(b);
+  if (k >= 0 && k + b.length === px.length && (k === 0 || /[市区郡町村]/.test(px[k - 1]))) return true;   // 区だけ（市の後ろから）
+  return px.startsWith(b) && /[市区郡町村]$/.test(b);   // 市だけ（区は付けない）
+}
+function hasChomeSibling(idx, hits) {   // 一致した町名に、「N丁目」の区域が（別の丁目でも）目録にあるか
+  const bases = new Set();
+  for (const h of hits) for (const a of h.areas) bases.add(parcelBase(a));
+  return idx.files.some(ent => ent.areas.some(a => { const x = parcelBase(a); for (const b of bases) if (x.length > b.length && x.startsWith(b) && /^\d+丁目$/.test(x.slice(b.length))) return true; return false; }));
+}
+async function parcelLookup(q) {   // { kind: "exact" | "near" | "none", lot, rows: [{ f, d }] }。この入力が筆の検索に当たらない（番地がない・町名が合わない）ときは null。読み込めなければ投げる
+  const t = lotTailFull(q);
+  if (!t) return null;
+  const idx = await parcelIndex();
+  // 読み方は 2 つ: ① 町名 + 番地（t.lot） ② 町名 + 「N丁目」+ 残りの番地（「ダミー町2-8」= 2丁目の 8。N は入力の先頭の数字）。②は、目録に同じ名前の「N丁目」の区域があるときだけ
+  const groups = t.lot.split("-");
+  const readings = [];
+  const h1 = parcelAreaMatches(idx, t.pre);
+  if (h1.length) readings.push({ hits: h1, text: t.pre, lot: t.lot, honban: Number(groups[0]), chome: false });
+  if (groups.length >= 2) {
+    const text2 = t.pre + groups[0] + "丁目";
+    const h2 = parcelAreaMatches(idx, text2);
+    if (h2.length) readings.push({ hits: h2, text: text2, lot: groups.slice(1).join("-"), honban: Number(groups[1]), chome: true });
+  }
+  if (!readings.length) return null;
+  // 近い番地を、丁目でない読みから出さない条件: 丁目の読みがある、または、同じ町名の「N丁目」の区域が（入れた N でなくても）目録にあり、入れた先頭の数字が丁目らしい大きさ（PARCEL_CHOME_MAX 以下）のとき
+  //   （入れた数字が丁目かもしれず、町の「3-1」を近い番地として出すと取り違える。123-4 のような大きい数字は、丁目ではないので、これまでどおり）
+  const noPlainNear = readings.some(r => r.chome) || (groups.length >= 2 && Number(groups[0]) <= PARCEL_CHOME_MAX && h1.length > 0 && hasChomeSibling(idx, h1));
+  const exact = [], near = [];
+  let firstErr = null;
+  for (const rd of readings) {
+    for (const h of rd.hits) {
+      let d;
+      try { d = await parcelData(h.file); } catch (e) { if (!firstErr) firstErr = e; continue; }   // 片方の読みのファイルが読めなくても、もう片方の答えは捨てない
+      if (!parcelPrefixOk(rd.text, h.len, d.prefix)) continue;
+      for (const f of d.feats) {
+        if (!f.n || !h.areas.includes(f.a)) continue;
+        if (f.c === rd.lot) exact.push({ f, d });
+        else if (f.h === rd.honban && (rd.chome || !noPlainNear)) near.push({ f, d });
+      }
+    }
+  }
+  if (exact.length) return { kind: "exact", lot: t.lot, rows: exact.slice(0, 5) };
+  if (!near.length && firstErr) throw firstErr;   // 読めなかったために「無い」と言わない
+  near.sort((a, b) => (a.f.e === null ? -1 : a.f.e) - (b.f.e === null ? -1 : b.f.e));   // 枝番なし（親番）を先に
+  return { kind: near.length ? "near" : "none", lot: t.lot, rows: near.slice(0, 5) };
+}
+function parcelResult(row) {   // 筆 1 つを、Google の検索結果と同じ形に（showResult と一覧がそのまま使えるように）。倍率 19 で寄る（枠と番号が見える）
+  const f = row.f;
+  return { formatted_address: (row.d.prefix || "") + f.a + " " + f.c, geometry: { location: { lat: () => f.la, lng: () => f.lo }, location_type: "APPROXIMATE" }, address_components: [], types: ["parcel"], mapZoom: 19 };
+}
+const PARCEL_SEARCH_MS = 20000;   // 筆データでの検索を待つ上限。初めての地区の読み込みが長引いても、これまでの流れ（町の位置・-1 の探し直し）に戻る（読み込みは裏で続く）
+const raceTimeout = (p, ms) => { let tm; return Promise.race([p, new Promise(res => { tm = setTimeout(() => res(null), ms); })]).finally(() => clearTimeout(tm)); };
 $("searchForm").onsubmit = async e => {
   e.preventDefault();
   let q = $("q").value.trim();
   if (!q) return;
+  const mySeq = ++searchSeq;
   $("q").blur();
   if (!geocoder) { resultsMsg("地図が読み込まれていない"); return; }
   let withTownNote = false;
@@ -1300,24 +1405,38 @@ $("searchForm").onsubmit = async e => {
   const req = { address: q, region: "jp", componentRestrictions: { country: "JP" } };
   const b = map.getBounds();
   if (b) req.bounds = b;   // いま見ている範囲を優先（絞り込みではない）
-  const n = parentLotOf(q);
+  const n = parentLotOf(q), tailF = lotTailFull(q), pTail = tailF && parcelEnabled() ? tailF : null;   // tailF: 番地で終わる入力（枝番つきも）。pTail: そのうち、筆データで探せるとき
   let results, lotNote = "";
   try {
     ({ results } = await geocodeCounted(req));
   } catch (err) {
-    if (!n || !err || err.code !== "ZERO_RESULTS") {
+    if (mySeq !== searchSeq) return;
+    if ((!n && !pTail) || !err || err.code !== "ZERO_RESULTS") {
       resultsMsg(err && err.code === "ZERO_RESULTS" ? "見つからない" : "検索できない（" + ((err && (err.code || err.message)) || "不明") + "）");
       return;
     }
     results = [];   // 何も返らなかった。番地を探し直す（下）
   }
-  if (n && (results || []).every(isAddressAnswer) && !(results || []).some(r => lotOfResult(r))) {   // 番地まで出た答えがない（道路・施設などの答えは除く）
+  if (mySeq !== searchSeq) return;
+  const noLot = (results || []).every(isAddressAnswer) && !(results || []).some(r => lotOfResult(r));   // 番地まで出た答えがない（道路・施設などの答えは除く）
+  if (pTail && noLot) {   // 筆データで探す（Google の枠は使わない）。見つかれば、枝番「-1」の探し直しはしない
+    resultsMsg("筆データで探している");
+    const pr = await raceTimeout(parcelLookup(q).catch(() => null), PARCEL_SEARCH_MS);
+    if (mySeq !== searchSeq) return;
+    if (pr && pr.rows.length) {
+      results = pr.rows.map(parcelResult);
+      lotNote = pr.kind === "exact" ? "筆データ（概略）の位置。数十 m ずれることがある" : "「" + pr.lot + "」の筆は筆データに無かった。同じ番号の近い番地を出している（筆データ・概略の位置。数十 m ずれることがある）";
+    }
+  }
+  if (n && noLot && !lotNote) {
     resultsMsg("「" + n + "」の番地は見つからない。近い番地（" + n + "-1）を探している");
     const alt = await branchResults(req, q, n);
+    if (mySeq !== searchSeq) return;
     if (alt.list.length) { results = alt.list; lotNote = "「" + n + "」は見つからなかった。近い番地を出している（入れた番地とは別の土地）"; }
     else if (alt.err && !(results && results.length)) { resultsMsg("検索できない（" + (alt.err.code || alt.err.message || "不明") + "）"); return; }
     else if (results && results.length) lotNote = alt.err ? "「" + n + "」の番地は調べられなかった（通信か上限）。出ているのは町の位置まで" : "「" + n + "」の番地までは見つからなかった。出ているのは町の位置まで";
   }
+  if (!lotNote && tailF && tailF.lot.includes("-") && noLot && results && results.length) lotNote = "「" + tailF.lot + "」の番地までは見つからなかった。出ているのは町の位置まで";   // 枝番つきで探して、番地まで出なかった（枝番なしは、上の -1 の探し直しが断り書きを付ける）
   if (!results || !results.length) { resultsMsg("見つからない"); return; }   // reject ではなく空で返る場合の保険
   results = results.slice(0, 5);
   if (results.length === 1) { showResult(results[0], q, lotNote); return; }
@@ -1595,6 +1714,7 @@ function openSyncDlg() {   // 設定の窓（同期・ゼンリンのURL・自�
   $("gLimit").value = localStorage.getItem("gLimit") || "";
   $("gLimitMsg").textContent = usageSummary();
   renderYahooDlg();
+  renderParcelDlg();
   $("zenMsg").textContent = localStorage.getItem("zenUrl") ? "保存済み（変えるときだけ入れ直す）" : "未設定";
   if (!$("syncDlg").open) $("syncDlg").showModal();
 }
@@ -1610,10 +1730,12 @@ $("syncSave").onclick = () => {
   localStorage.setItem("ghToken", t);
   $("ghToken").value = "";
   sync();
+  parcelReset(); renderParcelDlg(); parcelRefresh();   // トークン・リポが替わったかもしれない: 前の失敗やデータを捨てて、読み込み直す
 };
 $("syncClear").onclick = () => {
   localStorage.removeItem("ghToken");
   setSync("", "解除した（端末内のデータはそのまま残る）");
+  parcelReset(); renderParcelDlg(); parcelRefresh();   // 筆の枠も消す（端末の控えは残る。トークンが無いので読まない）
 };
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && Date.now() - lastSyncAt > 30000) sync();
@@ -1696,10 +1818,14 @@ function makeBaseControl() {   // 地図の右上に重ねる: 切り替えボ�
   credit.rel = "noopener noreferrer";   // このアプリの URL を、参照元として先方に送らない
   const zoomNote = document.createElement("span");
   zoomNote.className = "zoomNote";
+  const parcelCredit = document.createElement("span");   // 筆の出典と注意（parcels の節が出し入れする）
+  parcelCredit.className = "parcelCredit";
+  parcelCredit.hidden = true;
   el.appendChild(btn);
   el.appendChild(zoomNote);
   el.appendChild(credit);
-  return { el, btn, credit, zoomNote };
+  el.appendChild(parcelCredit);
+  return { el, btn, credit, zoomNote, parcelCredit };
 }
 function zoomNoteText(z) {   // 倍率の表示。18 を超えたら、タイルの引き伸ばしだと分かるように
   return "倍率 " + z + (z > GSI_NATIVE_ZOOM ? "・引き伸ばし" : "");
@@ -1735,6 +1861,328 @@ function initBaseMap() {   // initMap から 1 回。既定は地理院（本人
   applyBaseMap();
 }
 // ---- end base map ----
+
+// ---- parcels: 筆（土地 1 筆ごとの境界と地番）の枠と番号を、地図に重ねる（2026-12-27。DESIGN.md の同名の節） ----
+// データ: 法務省「登記所備付地図データ」を加工した GeoJSON（地区ごと 1 ファイル）と、その目録 index.json。非公開のデータ用リポ（設定の「データ用リポ」）の parcels/ にあり、
+//   同期と同じトークンで GitHub Contents API から読む（読むだけ）。公開リポには置かない: 町名・区名が公開されるため。コードにも町名を書かず、地区の名前・範囲は目録から読む。
+// 位置は概略: 元の図は実世界の座標を持たず、道路・建物との照合で合わせたもの。数十 m ずれることがある。番地の並び・枝番の確認用で、家の位置の特定には使わない。画面に出典と注意を出す（目録の credit / credit_full）。
+// 読み込み: 地図の倍率が PARCEL_MIN_ZOOM 以上のとき、映っている範囲に重なる地区のファイルだけ（1 ファイル 1〜4 MB）。端末の IndexedDB に控えを置き、次からは ETag で「変わっていないか」だけ聞く（304 なら、本文は送られない）。
+//   通信できなければ控えを使う。控えてよいのは、Google や Yahoo の答えではなく、法務省のデータだから。
+// 描き方: 画面より少し広い canvas 1 枚に、映っている筆の枠を描く。DOM を筆の数だけ作らない（1 地区 8 千筆）。番号は PARCEL_LABEL_ZOOM 以上で、筆の枠が文字より大きいものだけ。
+const PARCEL_DIR = "parcels/";
+const PARCEL_MIN_ZOOM = 17, PARCEL_LABEL_ZOOM = 18;
+const PARCEL_FILE_RE = /^[A-Za-z0-9_.-]+\.geojson$/;
+const PARCEL_CELL = 0.002;        // 枠を引くための格子の大きさ（度。約 200 m）
+const PARCEL_RETRY_MS = 60000;    // 読み込みに失敗したら、この間は引き直さない（地図を動かすたびに通信しない）
+const PARCEL_FETCH_MS = 60000;    // 1 ファイルの読み込み（通信と本文の受け取り）の時間切れ。返らない通信で待ち続けない
+const PARCEL_DB_MS = 3000;        // 控えの置き場（IndexedDB）が開かないまま返らないときは、控えなしで進む
+const PARCEL_MAX_PX = 12e6;       // canvas の画素数の上限（iOS は約 1,678 万画素まで。超えると何も描かれない）。超えるときは dpr を下げる
+let parcelIdx = null, parcelIdxP = null, parcelIdxFail = 0, parcelIdxErr = "";   // 目録 / 読み込み中の約束 / 失敗した時刻と理由
+const parcelFiles = new Map();    // ファイル名 → { data, p, failAt, err }
+let parcelStatus = "", parcelOverlay = null, parcelDrawn = 0, ParcelOverlay = null;
+let pcDbP = null;
+function pcDb() {   // 控えの置き場（IndexedDB）。使えない環境では null（控えなしで動く）
+  if (pcDbP) return pcDbP;
+  pcDbP = new Promise(res => {
+    if (typeof indexedDB === "undefined" || !indexedDB) { res(null); return; }
+    const timer = setTimeout(() => res(null), PARCEL_DB_MS);   // 開けないまま返らない（ブロック・端末の都合）ときも、検索が止まらないように
+    const done = v => { clearTimeout(timer); res(v); };
+    let rq;
+    try { rq = indexedDB.open("addr-parcels", 1); } catch (e) { done(null); return; }
+    rq.onupgradeneeded = () => { try { rq.result.createObjectStore("files"); } catch (e) {} };
+    rq.onsuccess = () => done(rq.result);
+    rq.onerror = () => done(null);
+    rq.onblocked = () => done(null);
+  });
+  return pcDbP;
+}
+async function pcGet(key) {
+  const db = await pcDb();
+  if (!db) return null;
+  let tm;
+  const rd = new Promise(res => {
+    try { const r = db.transaction("files").objectStore("files").get(key); r.onsuccess = () => res(r.result || null); r.onerror = () => res(null); } catch (e) { res(null); }
+  });
+  const lim = new Promise(res => { tm = setTimeout(() => res(null), PARCEL_DB_MS); });   // 開けたのに読み出しが返らないときも、控えなしで進む
+  try { return await Promise.race([rd, lim]); } finally { clearTimeout(tm); }
+}
+async function pcPut(key, val) {
+  const db = await pcDb();
+  if (!db) return false;
+  return new Promise(res => {
+    try { const tx = db.transaction("files", "readwrite"); tx.objectStore("files").put(val, key); tx.oncomplete = () => res(true); tx.onerror = tx.onabort = () => res(false); } catch (e) { res(false); }
+  });
+}
+async function parcelText(cfg, name) {   // データ用リポの parcels/ の 1 ファイルの本文。控えがあれば、変わっていないかだけ聞く。PARCEL_FETCH_MS で打ち切る（控えがあれば控えを使う）
+  const key = cfg.r + "/" + name;   // 控えはリポごと（リポを替えたとき、前のリポの控えを使わない）
+  const cached = await pcGet(key);
+  const have = !!cached && typeof cached.text === "string";
+  const headers = { Authorization: "Bearer " + cfg.t, Accept: "application/vnd.github.raw+json", "X-GitHub-Api-Version": "2022-11-28" };
+  if (have && cached.etag) headers["If-None-Match"] = cached.etag;
+  const ac = typeof AbortController === "function" ? new AbortController() : null;
+  const timer = ac ? setTimeout(() => ac.abort(), PARCEL_FETCH_MS) : 0;
+  try {
+    let res;
+    try { res = await fetch("https://api.github.com/repos/" + cfg.r + "/contents/" + PARCEL_DIR + name, ac ? { headers, cache: "no-store", signal: ac.signal } : { headers, cache: "no-store" }); }
+    catch (e) { if (have) return cached.text; throw new NetError("通信できない"); }
+    if (res.status === 304 && have) return cached.text;
+    if (!res.ok) { if (have) return cached.text; throw new Error(ghError(res)); }
+    let text;
+    try { text = await res.text(); }
+    catch (e) { if (have) return cached.text; throw new NetError("通信が途中で切れた"); }   // 本文の受け取り中に切れた
+    if (!/[}\]]\s*$/.test(text.slice(-16))) { if (have) return cached.text; return text; }   // JSON の終わりで終わっていない（途中で切れた 200）: 控えに入れない。入れると、次からは 304 で壊れた本文を使い続ける
+    const etag = res.headers.get("ETag") || "";
+    if (etag) pcPut(key, { etag, text });   // 控えに入れられなくても、読めたものは使う
+    return text;
+  } finally { if (timer) clearTimeout(timer); }
+}
+function parseParcelIndex(text) {   // 目録: { files: [{ file, count, bbox, areas }], credit, creditFull }。形の違うものは捨てる。1 件も無ければ null
+  let j;
+  try { j = JSON.parse(text); } catch (e) { return null; }
+  if (!j || !Array.isArray(j.files)) return null;
+  const files = [];
+  for (const x of j.files) {
+    if (!x || typeof x.file !== "string" || !PARCEL_FILE_RE.test(x.file) || !Array.isArray(x.bbox) || x.bbox.length !== 4 || !x.bbox.every(Number.isFinite)) continue;
+    files.push({ file: x.file, count: Number.isFinite(x.count) ? x.count : 0, bbox: x.bbox, areas: Array.isArray(x.areas) ? x.areas.filter(a => typeof a === "string") : [] });
+  }
+  if (!files.length) return null;
+  return { files, credit: typeof j.credit === "string" ? j.credit : "", creditFull: typeof j.credit_full === "string" ? j.credit_full : "" };
+}
+let parcelGen = 0;   // parcelReset のたびに増える。読み込み中だった古い呼び出しが、あとから結果を書き込まないように
+async function parcelIndex() {
+  if (parcelIdx) return parcelIdx;
+  if (parcelIdxFail && Date.now() - parcelIdxFail < PARCEL_RETRY_MS) throw new Error(parcelIdxErr);
+  if (!parcelIdxP) {
+    const gen = parcelGen;
+    parcelIdxP = (async () => {
+      const cfg = ghCfg();
+      if (!cfg) throw new Error("トークンが未設定");
+      const idx = parseParcelIndex(await parcelText(cfg, "index.json"));
+      if (!idx) throw new Error("筆の目録を読めない");
+      if (gen === parcelGen) parcelIdx = idx;
+      return idx;
+    })().catch(e => { if (gen === parcelGen) { parcelIdxFail = Date.now(); parcelIdxErr = e.message || String(e); parcelStatus = parcelIdxErr; parcelIdxP = null; } throw e; });
+  }
+  return parcelIdxP;
+}
+function buildParcels(gj) {   // GeoJSON → { feats, grid, bbox, prefix }。枠は経緯度の並び（Float64Array）で持つ。形の違う筆は捨てる
+  if (!gj || !Array.isArray(gj.features)) throw new Error("筆のデータの形が違う");
+  const feats = [], grid = new Map();
+  let W = 180, S = 90, E = -180, N = -90;
+  const flat = ring => {
+    const a = [];
+    for (const c of ring) if (Array.isArray(c) && Number.isFinite(c[0]) && Number.isFinite(c[1])) a.push(c[0], c[1]);
+    return a.length >= 4 ? Float64Array.from(a) : null;
+  };
+  for (const x of gj.features) {
+    const p = x && x.properties, g = x && x.geometry;
+    if (!p || typeof p.chiban !== "string" || !g || !Array.isArray(g.coordinates)) continue;
+    const rings = [];
+    if (g.type === "Polygon") { const r = Array.isArray(g.coordinates[0]) && flat(g.coordinates[0]); if (r) rings.push(r); }
+    else if (g.type === "MultiPolygon") { for (const poly of g.coordinates) { const r = Array.isArray(poly) && Array.isArray(poly[0]) && flat(poly[0]); if (r) rings.push(r); } }
+    let w = 180, s = 90, e = -180, n = -90;
+    for (const r of rings) for (let k = 0; k < r.length; k += 2) { if (r[k] < w) w = r[k]; if (r[k] > e) e = r[k]; if (r[k + 1] < s) s = r[k + 1]; if (r[k + 1] > n) n = r[k + 1]; }
+    if (!rings.length && g.type === "Point" && Number.isFinite(g.coordinates[0]) && Number.isFinite(g.coordinates[1])) { w = e = g.coordinates[0]; s = n = g.coordinates[1]; }   // 小さすぎて潰れた筆は、代表点だけ
+    if (!(w <= e && s <= n)) continue;
+    const f = {
+      c: p.chiban, h: Number.isInteger(p.honban) ? p.honban : null, e: Number.isInteger(p.edaban) ? p.edaban : null,
+      a: typeof p.area_name === "string" ? p.area_name : "", n: p.is_numeric_chiban !== false,
+      lo: Number.isFinite(p.label_lon) ? p.label_lon : (w + e) / 2, la: Number.isFinite(p.label_lat) ? p.label_lat : (s + n) / 2,
+      rings, b: [w, s, e, n]
+    };
+    const i = feats.push(f) - 1;
+    for (let ix = Math.floor(w / PARCEL_CELL); ix <= Math.floor(e / PARCEL_CELL); ix++)
+      for (let iy = Math.floor(s / PARCEL_CELL); iy <= Math.floor(n / PARCEL_CELL); iy++) {
+        const key = ix + "," + iy;
+        const cell = grid.get(key);
+        if (cell) cell.push(i); else grid.set(key, [i]);
+      }
+    if (w < W) W = w; if (e > E) E = e; if (s < S) S = s; if (n > N) N = n;
+  }
+  const area = gj.metadata && typeof gj.metadata.area === "string" ? gj.metadata.area : "";
+  const pm = area.match(/^(.*?)大字/);
+  return { feats, grid, bbox: [W, S, E, N], prefix: pm ? pm[1] : "" };   // prefix: 検索結果の表示に付ける市・区の名前（データの metadata.area の、「大字」より前）
+}
+function queryParcels(d, west, south, east, north) {   // 範囲に重なる筆の番号（重複なし）
+  const out = [], seen = new Set();
+  for (let ix = Math.floor(west / PARCEL_CELL); ix <= Math.floor(east / PARCEL_CELL); ix++)
+    for (let iy = Math.floor(south / PARCEL_CELL); iy <= Math.floor(north / PARCEL_CELL); iy++) {
+      const cell = d.grid.get(ix + "," + iy);
+      if (!cell) continue;
+      for (const i of cell) {
+        if (seen.has(i)) continue;
+        seen.add(i);
+        const b = d.feats[i].b;
+        if (b[2] >= west && b[0] <= east && b[3] >= south && b[1] <= north) out.push(i);
+      }
+    }
+  return out;
+}
+async function parcelData(file) {   // 1 地区のデータ（読み込み済みならそのまま）。同時に呼ばれても、読み込みは 1 回
+  let e = parcelFiles.get(file);
+  if (!e) { e = { data: null, p: null, failAt: 0, err: "" }; parcelFiles.set(file, e); }
+  if (e.data) return e.data;
+  if (e.failAt && Date.now() - e.failAt < PARCEL_RETRY_MS) throw new Error(e.err);
+  if (!e.p) {
+    e.p = (async () => {
+      const cfg = ghCfg();
+      if (!cfg) throw new Error("トークンが未設定");
+      const d = buildParcels(JSON.parse(await parcelText(cfg, file)));
+      e.data = d;
+      return d;
+    })().catch(err => { e.failAt = Date.now(); e.err = err.message || String(err); if (parcelFiles.get(file) === e) parcelStatus = e.err; e.p = null; throw err; });
+  }
+  return e.p;
+}
+const PARCEL_STROKE = "rgba(178,52,32,0.75)", PARCEL_FILL = "rgba(178,52,32,0.07)", PARCEL_STROKE_OTHER = "rgba(120,120,120,0.55)";
+const PARCEL_FONT = "11px -apple-system, 'Hiragino Sans', sans-serif";
+// 描く（canvas の ctx に）。ids: 描く筆の番号、toPx(緯度, 経度) → [x, y]（canvas の中の画素）、o: { labels, zoom }。描いた筆の数を返す
+// 番号は、筆の枠（画素）が文字より大きいものだけ。枠が潰れた筆（代表点だけ）は、十分寄った（PARCEL_LABEL_ZOOM + 1 以上）ときだけ
+// 数字でない地番（道・水など、数字で始まらないもの。is_numeric_chiban = false）は、枠を薄くして、番号は出さない
+function drawParcels(ctx, d, ids, toPx, o) {
+  ctx.lineJoin = "round"; ctx.lineWidth = 1;
+  const px = [];
+  for (const i of ids) {
+    const f = d.feats[i];
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    if (f.rings.length) {
+      ctx.beginPath();
+      for (const r of f.rings) {
+        for (let k = 0; k < r.length; k += 2) {
+          const q = toPx(r[k + 1], r[k]), x = q[0], y = q[1];
+          if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+          if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.closePath();
+      }
+      if (f.n) { ctx.fillStyle = PARCEL_FILL; ctx.fill(); }
+      ctx.strokeStyle = f.n ? PARCEL_STROKE : PARCEL_STROKE_OTHER;
+      ctx.stroke();
+    }
+    px.push([i, x0, x1, y0, y1]);
+  }
+  if (!o.labels) return ids.length;
+  ctx.font = PARCEL_FONT; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineWidth = 3; ctx.lineJoin = "round";
+  for (const [i, x0, x1, y0, y1] of px) {
+    const f = d.feats[i];
+    if (!f.n) continue;
+    const q = toPx(f.la, f.lo);
+    const tw = ctx.measureText(f.c).width;
+    if (f.rings.length) { if (x1 - x0 < tw + 4 || y1 - y0 < 14) continue; }
+    else if (o.zoom <= PARCEL_LABEL_ZOOM) continue;
+    ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.strokeText(f.c, q[0], q[1]);
+    ctx.fillStyle = "#7a1f12"; ctx.fillText(f.c, q[0], q[1]);
+  }
+  return ids.length;
+}
+function parcelOverlayClass() {   // google.maps が読み込まれてから作る（OverlayView を継承するため）
+  if (ParcelOverlay) return ParcelOverlay;
+  ParcelOverlay = class extends google.maps.OverlayView {
+    constructor() { super(); this.canvas = null; }
+    onAdd() {
+      const c = document.createElement("canvas");
+      c.style.position = "absolute"; c.style.pointerEvents = "none"; c.style.display = "none";   // 地図の操作（長押し・ドラッグ）を邪魔しない
+      this.canvas = c;
+      this.getPanes().overlayLayer.appendChild(c);   // 訂正の文字（同じ層に、あとから足される）より下
+    }
+    draw() { renderParcelCanvas(this); }
+    onRemove() { if (this.canvas) { this.canvas.remove(); this.canvas = null; } }
+  };
+  return ParcelOverlay;
+}
+function renderParcelCanvas(ov) {   // 画面より半分ずつ広い範囲に、映っている筆を描き直す
+  const cv = ov.canvas;
+  if (!cv || !map) return;
+  const hide = () => { cv.style.display = "none"; setParcelDrawn(0); };
+  const proj = ov.getProjection(), b = map.getBounds(), z = map.getZoom();
+  if (!proj || !b || typeof z !== "number" || z < PARCEL_MIN_ZOOM || !parcelEnabled()) { hide(); return; }
+  const SW = b.getSouthWest(), NE = b.getNorthEast();
+  const sw = proj.fromLatLngToDivPixel(SW), ne = proj.fromLatLngToDivPixel(NE);
+  if (!sw || !ne) { hide(); return; }
+  const vw = ne.x - sw.x, vh = sw.y - ne.y;
+  if (!(vw > 0 && vh > 0)) { hide(); return; }
+  const m = 0.5;
+  const left = Math.floor(sw.x - vw * m), top = Math.floor(ne.y - vh * m), w = Math.ceil(vw * (1 + 2 * m)), h = Math.ceil(vh * (1 + 2 * m));
+  const dLat = (NE.lat() - SW.lat()) * m, dLng = (NE.lng() - SW.lng()) * m;
+  const west = SW.lng() - dLng, east = NE.lng() + dLng, south = SW.lat() - dLat, north = NE.lat() + dLat;
+  const sets = [];
+  for (const e of parcelFiles.values()) {
+    const bb = e.data && e.data.bbox;
+    if (bb && bb[2] >= west && bb[0] <= east && bb[3] >= south && bb[1] <= north) sets.push(e.data);
+  }
+  let dpr = Math.min(window.devicePixelRatio || 1, 3);
+  if (w * h * dpr * dpr > PARCEL_MAX_PX) dpr = Math.max(1, Math.sqrt(PARCEL_MAX_PX / (w * h)));   // iPad の広い画面で上限を超え、枠が出なくなるのを避ける
+  const ctx = cv.getContext && cv.getContext("2d");
+  if (!ctx || !sets.length) { hide(); return; }
+  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  cv.style.left = left + "px"; cv.style.top = top + "px"; cv.style.width = w + "px"; cv.style.height = h + "px";
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const toPx = (la, lo) => { const p = proj.fromLatLngToDivPixel(new google.maps.LatLng(la, lo)); return [p.x - left, p.y - top]; };
+  let n = 0;
+  for (const d of sets) n += drawParcels(ctx, d, queryParcels(d, west, south, east, north), toPx, { labels: z >= PARCEL_LABEL_ZOOM, zoom: z });
+  cv.style.display = n ? "" : "none";
+  setParcelDrawn(n);
+}
+function setParcelDrawn(n) { parcelDrawn = n; renderParcelCredit(); }
+function renderParcelCredit() {   // 地図の右上の、出典と注意（筆を描いているときだけ）
+  if (!baseCtl || !baseCtl.parcelCredit) return;
+  const on = parcelDrawn > 0 && !!parcelIdx && !!parcelIdx.credit;
+  baseCtl.parcelCredit.hidden = !on;
+  baseCtl.parcelCredit.textContent = on ? parcelIdx.credit : "";
+}
+let parcelSeq = 0;
+async function parcelRefresh() {   // 地図が止まったとき・設定を変えたとき: 映っている範囲に重なる地区を読み込んで描く
+  if (!map || !parcelOverlay) return;
+  const seq = ++parcelSeq, z = map.getZoom(), b = map.getBounds();
+  if (!parcelEnabled() || typeof z !== "number" || z < PARCEL_MIN_ZOOM || !b) { parcelOverlay.draw(); return; }
+  parcelStatus = "";   // 問題があれば、下で入れ直す（読めたら消える）
+  try {
+    const idx = await parcelIndex();
+    const SW = b.getSouthWest(), NE = b.getNorthEast();
+    const dLat = (NE.lat() - SW.lat()) * 0.5, dLng = (NE.lng() - SW.lng()) * 0.5;
+    const west = SW.lng() - dLng, east = NE.lng() + dLng, south = SW.lat() - dLat, north = NE.lat() + dLat;
+    for (const e of idx.files) {
+      if (e.bbox[2] >= west && e.bbox[0] <= east && e.bbox[3] >= south && e.bbox[1] <= north) {
+        try { await parcelData(e.file); } catch (err) { if (seq === parcelSeq) parcelStatus = err.message || String(err); }   // ほかの地区は続ける（古い呼び出しの失敗は、状態に書かない）
+        if (seq !== parcelSeq) return;   // 待っている間に、地図がまた動いた（最後の呼び出しが描く）
+      }
+    }
+  } catch (e) { if (seq === parcelSeq) parcelStatus = e.message || String(e); }   // 目録が読めない
+  if (seq === parcelSeq) parcelOverlay.draw();
+  renderParcelDlg();
+}
+function parcelReset() {   // トークン・リポを替えた／解除したとき: 読み込み済みのもの・失敗の記録を捨てる（60 秒の引き直し待ちも解く）
+  parcelGen++; parcelSeq++;
+  parcelIdx = null; parcelIdxP = null; parcelIdxFail = 0; parcelIdxErr = ""; parcelFiles.clear(); parcelStatus = "";
+}
+function renderParcelDlg() {   // 設定の窓の、筆の欄
+  const on = $("parcelOn"), msg = $("parcelMsg");
+  if (!on || !msg) return;
+  const cfg = ghCfg();
+  on.disabled = !cfg;
+  on.checked = parcelEnabled();
+  let t;
+  if (!cfg) t = "トークンを保存すると使える（データは、同期と同じ非公開のリポから読む）";
+  else if (!parcelEnabled()) t = "出さない設定（検索でも使わない）";
+  else {
+    const loaded = [...parcelFiles.values()].filter(e => e.data).length;
+    t = (parcelIdx ? "目録 " + parcelIdx.files.length + " 地区・読み込み済み " + loaded + " 地区" : "地図を倍率 " + PARCEL_MIN_ZOOM + " 以上に寄せると、そのあたりの地区を読み込む") + (parcelStatus ? "。読み込みの問題: " + parcelStatus : "");
+  }
+  msg.textContent = t + "\n位置は概略で、数十 m ずれることがある。番地の並び・枝番の確認用（家の位置の特定には使わない）。地番は土地の番号で、家屋の番号ではない" + (parcelIdx && parcelIdx.creditFull ? "\n" + parcelIdx.creditFull : "");
+}
+function initParcels() {   // initMap から 1 回
+  parcelOverlay = new (parcelOverlayClass())();
+  parcelOverlay.setMap(map);
+  map.addListener("idle", parcelRefresh);   // 拡大・縮小のときの描き直しは、OverlayView が draw を呼ぶ
+}
+$("parcelOn").onchange = () => {
+  try { if ($("parcelOn").checked) localStorage.removeItem("parcelsOff"); else localStorage.setItem("parcelsOff", "1"); } catch (e) {}
+  renderParcelDlg();
+  parcelRefresh();
+};
+// ---- end parcels ----
+
 
 // ---- 上の枠・下のバーの高さ ----
 // 帯（#pickbar）・トースト・「元に戻す」はバーの上に重ねて置く。バーの高さを --barH に入れ、CSS はそこから数える（固定の数だと、バーが低くなった分だけ浮き、2 段に折り返す幅の端末では重なる）。
@@ -1783,6 +2231,7 @@ async function initMap() {
   syncLabelZoom();
   initBaseMap();   // 地図の種類（Google / 地理院）を、覚えている選択どおりに
   initNudgePad();  // 選んだ場所の微調整の十字ボタン
+  initParcels();   // 筆の枠と番号（トークンがあって、出す設定のとき。映っている地区を読み込んで描く）
   setupLongPress();   // 地図の新規ピンは長押しで（タップでは開かない）
   pins = await dbAll();
   renderMarkers();
