@@ -1181,7 +1181,7 @@ function enterMove() {
   if (!picked || !map) return;
   const pin = pins.find(p => p.id === picked.id);
   if (!pin) { clearPick(); return; }   // 選んだあとの同期で消えた
-  moving = { id: picked.id }; searchSeq++;   // 待っている検索の答えで、十字の下の地図が動かないように
+  moving = { id: picked.id }; searchSeq++; $("results").textContent = "";   // 待っている検索の答えで、十字の下の地図が動かないように（「探している」の表示も消す）
   map.setCenter({ lat: pin.lat, lng: pin.lng });   // その訂正の位置から始める（そこから十字を動かす）
   showCross(true);
   renderPickBar();
@@ -1391,8 +1391,9 @@ function parcelResult(row) {   // 筆 1 つを、Google の検索結果と同じ
 // 番地で終わらない入力・メモの自由な文章（memo 欄）は探さない（住所の検索ではないため）。町名の合わせ方は、どちらかが他方の続きで、境目が市区郡町村などの区切りのとき（「北ダミー町」は「ダミー町」に当たらない）
 // 町名なしで保存した住所（「123」「123-4」。本人の保存はほとんどこの形）は、町が分からない。筆データで確かめる: 保存した点の近く（500 m 以内）の、同じ番号の筆のうち最も近いものの区域を、その保存の持ち主の区域とみなし、
 //   入れた町（と市・区）の区域と同じときだけ当てる。隣の町の同じ番号・同じファイルの別の区域（大字と N丁目）の同じ番号を取り違えないため（目録の範囲は、区域ごとではなく、重なる）。
-//   確かめられないとき（目録・筆データが読めない・近くに同じ番号の筆が無い）は当てない。町名つきの保存でも、入れた文字に市・区などの前置きが付いていて、保存した住所には無いとき
-//   （保存「ダミー町123」・入れた「別の市ダミー町123」）は、筆データの市・区と食い違わないときだけ当てる（筆データが読めないときも当てない。目録に入れた町が無いときは、食い違いようがないので当てる）
+//   確かめられないとき（目録・筆データが読めない・近くに同じ番号の筆が無い・別の区域の同じ番号が、ほぼ同じ近さ（200 m 差未満）にある）は当てない。
+// 町名つきの保存でも、入れた文字に市・区などの前置きが付いていて、保存した住所には無いとき（保存「ダミー町123」・入れた「別の市ダミー町123」）は、同じ確かめ（持ち主の区域と、市・区）を通す。
+//   目録に、その町が無いときは、食い違いようがないので当てる。目録が読めない（トークンなし・通信できない・筆の表示オフ）ときは、確かめずに、文字の一致だけで当てる。確かめの要らない保存は、確かめを待たずに当てる
 function memoKey(s) { return parcelNorm(normalizeForCopy(s)).replace(/大字/g, ""); }
 function townAgrees(x, y) {
   if (!x || !y) return false;
@@ -1401,11 +1402,12 @@ function townAgrees(x, y) {
   const k = lo.length - sh.length;
   return k === 0 || /[市区郡町村県都府道]/.test(lo[k - 1]);
 }
-const MEMO_BOX_MARGIN = 0.002;   // 地区の範囲の外側の余裕（度。約 200 m）。町名なしの保存の持ち主の区域を決めるとき、どの地区のファイルを見るかに使う
-const MEMO_OWNER_MAX_M = 500;   // 持ち主の筆: 保存した点から、同じ番号の筆の代表点まで、この距離以内（筆データの位置のずれ 0〜350 m を見込む）
+const MEMO_BOX_MARGIN = 0.006;   // 地区の範囲の外側の余裕（度。約 600 m）。持ち主の上限（500 m）と、筆データのずれ（〜350 m）を見込んで、これより遠い地区のファイルは見ない
+const MEMO_OWNER_MAX_M = 500;   // 持ち主の筆: 保存した点から、同じ番号の筆の代表点まで、この距離以内
+const MEMO_OWNER_GAP_M = 200;   // 持ち主の区域と、別の区域の同じ番号の筆との、距離の差がこれ未満なら、決められない（筆データのずれがこれより大きく、順位が入れ替わりうる）
 function bareLot(address) { const m = normalizeForCopy(address).match(/^(\d{1,5}(?:-\d{1,5}){0,2})(?:番地|番)?$/); return m ? m[1] : ""; }   // 町名なしの番地（「123」「123-4」）
 async function memoOwner(idx, datas, p, lot) {   // 町名なしの保存 p（番地 lot）の持ち主の区域: { file, area, m }。決められなければ null。datas: 読み込み済みの地区（ファイル名 → データ。足していく）
-  let best = null;
+  const by = new Map();   // 区域（ファイル + 区域名）ごとの、同じ番号の最も近い筆までの距離
   for (const e of idx.files) {
     const mg = MEMO_BOX_MARGIN;
     if (!e.bbox || p.lng < e.bbox[0] - mg || p.lng > e.bbox[2] + mg || p.lat < e.bbox[1] - mg || p.lat > e.bbox[3] + mg) continue;
@@ -1413,39 +1415,51 @@ async function memoOwner(idx, datas, p, lot) {   // 町名なしの保存 p（�
     if (!d) { try { d = await parcelData(e.file); } catch (er) { return null; } datas.set(e.file, d); }   // 近くの地区が 1 つでも読めないと、どの区域か決められない
     for (const f of d.feats) {
       if (!f.n || f.c !== lot) continue;
-      const m = metersBetween(p.lat, p.lng, f.la, f.lo);
-      if (!best || m < best.m) best = { file: e.file, area: f.a, m };
+      const m = metersBetween(p.lat, p.lng, f.la, f.lo), k = e.file + "\n" + f.a;
+      if (!by.has(k) || m < by.get(k).m) by.set(k, { file: e.file, area: f.a, m });
     }
   }
-  return best && best.m <= MEMO_OWNER_MAX_M ? best : null;
+  const list = [...by.values()].sort((x, y) => x.m - y.m);
+  if (!list.length || list[0].m > MEMO_OWNER_MAX_M) return null;
+  if (list.length > 1 && list[1].m - list[0].m < MEMO_OWNER_GAP_M) return null;   // 別の区域の同じ番号が、ほぼ同じ近さにある
+  return list[0];
 }
-async function memoLookup(q, list, idx) {   // { kind: "exact" | "near", lot, rows: [pin] }。入力が番地で終わらない・当たる保存がない → null。idx: 筆データの目録（あれば、町名なしの保存にも当てる）。町の確かめに筆データを読むことがある
+async function memoVerify(t, idx, check) {   // 町の確かめが要る保存（町名なし・入れた文字に前置きが多い）のうち、入れた町のものと確かめられたもの
+  if (!idx) return check.filter(c => !c.bare);   // 目録が読めない（トークンなし・通信できない・筆の表示オフ）: 町名なしは確かめられず当てない。町名つきは、文字の一致だけで当てる（市・区の食い違いは見られない）
+  const hits = parcelAreaMatches(idx, t.pre);
+  const datas = new Map(), okHits = [];
+  for (const h of hits) { try { const d = await parcelData(h.file); datas.set(h.file, d); if (parcelPrefixOk(t.pre, h.len, d.prefix)) okHits.push(h); } catch (er) {} }
+  const out = [];
+  for (const c of check) {
+    const mine = c.bare ? hits : hits.filter(h => h.areas.some(a => townAgrees(c.mp, parcelBase(a))));   // その保存の町と同じ町の区域（町名つきは、「北ダミー町」が「ダミー町」の区域に当たらないように）
+    if (!c.bare && !mine.length) { out.push(c); continue; }   // 目録に、その町が無い: 食い違いようがない
+    const ok = mine.filter(h => okHits.includes(h));
+    if (!ok.length) continue;   // 入れた市・区が筆データと食い違う、または筆データが読めない
+    const o = await memoOwner(idx, datas, c.p, c.lot);
+    if (o && ok.some(h => h.file === o.file && h.areas.includes(o.area))) out.push(c);   // 保存した点が、入れた町の区域の筆の上にある
+  }
+  return out;
+}
+async function memoLookup(q, list, idx) {   // { kind: "exact" | "near", lot, rows: [pin] }。入力が番地で終わらない・当たる保存がない → null。idx: 筆データの目録（あれば、町名なしの保存にも当てる）。町の確かめに筆データを読むことがある（確かめの要らない保存は、待たずに当てる）
   const t = lotTailFull(q);
   if (!t) return null;
   const qpre = memoKey(t.pre);
-  const cand = [];   // 番地が合う保存（町の確かめはこのあと）
+  const cheap = [], check = [];   // cheap: 町の確かめが要らない / check: 要る（町名なし・入れた文字に、保存した住所に無い前置きがある）
   for (const p of list || []) {
     if (!p || p.deleted || typeof p.address !== "string" || typeof p.lat !== "number" || typeof p.lng !== "number") continue;
     const a = lotTailFull(p.address);
-    let lot, bare = false, extra = false;
-    if (a) { const mp = memoKey(a.pre); if (!townAgrees(qpre, mp)) continue; lot = a.lot; extra = mp.length < qpre.length; }   // extra: 入れた文字に、保存した住所に無い前置きがある
+    let lot, bare = false, extra = false, mp = "";
+    if (a) { mp = memoKey(a.pre); if (!townAgrees(qpre, mp)) continue; lot = a.lot; extra = mp.length < qpre.length; }   // extra: 入れた文字に、保存した住所に無い前置きがある
     else { lot = bareLot(p.address); if (!lot) continue; bare = true; }
-    if (lot === t.lot) cand.push({ p, lot, bare, extra, exact: true });
-    else if (!t.lot.includes("-") && lot.startsWith(t.lot + "-")) cand.push({ p, lot, bare, extra, exact: false, e: Number(lot.slice(t.lot.length + 1).split("-")[0]) });
+    const exact = lot === t.lot;
+    if (!exact && !(!t.lot.includes("-") && lot.startsWith(t.lot + "-"))) continue;
+    (bare || extra ? check : cheap).push({ p, lot, bare, extra, mp, exact, e: exact ? 0 : Number(lot.slice(t.lot.length + 1).split("-")[0]) });
   }
-  let kept = cand;
-  if (cand.some(c => c.bare || c.extra)) {   // 町の確かめが要るものがあるときだけ、筆データを引く
-    const hits = idx ? parcelAreaMatches(idx, t.pre) : [];
-    const datas = new Map(), okHits = [];
-    for (const h of hits) { try { const d = await parcelData(h.file); datas.set(h.file, d); if (parcelPrefixOk(t.pre, h.len, d.prefix)) okHits.push(h); } catch (er) {} }
-    kept = [];
-    for (const c of cand) {
-      if (c.bare) {
-        if (!okHits.length) continue;
-        const o = await memoOwner(idx, datas, c.p, c.lot);
-        if (o && okHits.some(h => h.file === o.file && h.areas.includes(o.area))) kept.push(c);
-      } else if (!c.extra || !hits.length || okHits.length) kept.push(c);
-    }
+  let kept = cheap;
+  if (check.length) {
+    let ver = null;
+    try { ver = await raceTimeout(memoVerify(t, idx, check), PARCEL_SEARCH_MS); } catch (er) {}   // 確かめが遅れても、失敗しても、確かめの要らない保存は捨てない
+    if (ver) kept = cheap.concat(ver);
   }
   const exact = kept.filter(c => c.exact).map(c => c.p), near = kept.filter(c => !c.exact);
   if (exact.length) return { kind: "exact", lot: t.lot, rows: exact.slice(0, 5) };
@@ -1956,7 +1970,7 @@ const PARCEL_MIN_ZOOM = 17, PARCEL_LABEL_ZOOM = 18;
 const PARCEL_FILE_RE = /^[A-Za-z0-9_.-]+\.geojson$/;
 const PARCEL_CELL = 0.002;        // 枠を引くための格子の大きさ（度。約 200 m）
 const PARCEL_RETRY_MS = 60000;    // 読み込みに失敗したら、この間は引き直さない（地図を動かすたびに通信しない）
-const PARCEL_ANCHOR_FLAT_M = 150, PARCEL_ANCHOR_FADE_M = 400, PARCEL_ANCHOR_MAX_M = 500, PARCEL_ANCHOR_BAND_K = 1.6;   // 目印の補正: 150 m 以内は目印と同じだけ動かし、400 m で 0 に（なめらかに）。動かす量が大きいと、減らす帯を広げる（帯の幅 ≥ 動かす量 × 1.6。滑らかな減り方の傾きは最大で 1.5 ÷ 帯の幅なので、動かす量が帯の幅の 2/3 を超えると、隣どうしの前後が入れ替わる）。目印の筆が、置いた点から 500 m を超えて離れていたら、その目印は使わない
+const PARCEL_ANCHOR_FLAT_M = 150, PARCEL_ANCHOR_FADE_M = 400, PARCEL_ANCHOR_MAX_M = 500, PARCEL_ANCHOR_BAND_K = 1.6;   // 目印の補正: 150 m 以内は目印と同じだけ動かし、400 m（動かす量が大きいときは、もっと遠く。最大 950 m）で 0 に（なめらかに）。動かす量が大きいと、減らす帯を広げる（帯の幅 ≥ 動かす量 × 1.6。滑らかな減り方の傾きは最大で 1.5 ÷ 帯の幅なので、動かす量が帯の幅の 2/3 を超えると、隣どうしの前後が入れ替わる）。目印の筆が、置いた点から 500 m を超えて離れていたら、その目印は使わない
 const PARCEL_FETCH_MS = 60000;    // 1 ファイルの読み込み（通信と本文の受け取り）の時間切れ。返らない通信で待ち続けない
 const PARCEL_DB_MS = 3000;        // 控えの置き場（IndexedDB）が開かないまま返らないときは、控えなしで進む
 const PARCEL_MAX_PX = 12e6;       // canvas の画素数の上限（iOS は約 1,678 万画素まで。超えると何も描かれない）。超えるときは dpr を下げる
@@ -2069,7 +2083,7 @@ function anchorShifts(feats, anchors) {   // 目印ごとの { 目印の筆の�
   return out;
 }
 function metersBetween(la1, lo1, la2, lo2) { const k = Math.cos((la1 + la2) / 2 * Math.PI / 180); return Math.hypot((lo2 - lo1) * k, la2 - la1) * 111320; }
-function anchorShiftAt(shifts, la, lo) {   // この点（筆の代表点）を動かす量 [経度, 緯度]。目印から FLAT 以内は目印と同じ・FADE で 0（なめらか）。目印が複数なら、重みつきの平均（重みの合計が 1 を超えるときは割る）
+function anchorShiftAt(shifts, la, lo) {   // この点（筆の代表点）を動かす量 [経度, 緯度]。目印から FLAT 以内は目印と同じ・その目印の end（FADE か、動かす量が大きいときはもっと遠く）で 0（なめらか）。目印が複数なら、重みつきの平均（重みの合計が 1 を超えるときは割る）
   let sw = 0, dlo = 0, dla = 0;
   for (const a of shifts) {
     const d = metersBetween(la, lo, a.la, a.lo);
