@@ -2155,7 +2155,7 @@ async function parcelIndex() {
       const idx = parseParcelIndex(it);
       if (!idx) throw new Error("筆の目録を読めない");
       const adoc = at ? anchorsDocParse(at) : null;
-      if (adoc) { idx.anchors = parseAnchorList(adoc.anchors); idx.rotation = parseRotation(adoc.rotation); idx.scale = parseScale(adoc.scale); idx.anchorsKnown = true; idx.anchorsSrc = "anchors.json"; }   // 角度も anchors.json にある（目録の写しには無い。anchors.json が読めないときは、角度なし）
+      if (adoc) { idx.anchors = parseAnchorList(adoc.anchors); idx.rotation = parseRotation(adoc.rotation); idx.scale = parseScale(adoc.scale); idx.anchorsKnown = true; idx.anchorsSrc = "anchors.json"; }   // 角度・縮尺も anchors.json にある（目録の写しには無い。anchors.json が読めないときは、角度・縮尺なし）
       if (gen === parcelGen) parcelIdx = idx;
       return idx;
     })().catch(e => { if (gen === parcelGen) { parcelIdxFail = Date.now(); parcelIdxErr = e.message || String(e); parcelStatus = parcelIdxErr; parcelIdxP = null; } throw e; });
@@ -2710,7 +2710,7 @@ function alignEnter() {
   if (!parcelEnabled()) { showToast("筆を出さない設定になっている。設定で「地図に出す」を入れてから"); return; }
   clearPick(); if (sel) clearSel();
   searchSeq++; $("results").textContent = "";
-  align = { phase: "pick", hit: null, step: 0, busy: false, err: "", rs: 1, ra: true, ss: 1 };   // rs: 回す角度の段（ALIGN_ROT_STEPS の添字）・ra: 回転を全図面の角度に足す（false なら、その図面だけ）
+  align = { phase: "pick", hit: null, step: 0, busy: false, err: "", rs: 1, ra: true, ss: 1 };   // rs: 回す角度の段（ALIGN_ROT_STEPS の添字）・ra: 角度・縮尺を全図面に足す（false なら、その図面だけ）・ss: 縮尺の幅の段（ALIGN_SCALE_STEPS の添字）
   if (map.getZoom() < PARCEL_LABEL_ZOOM) map.setZoom(19);   // 枠と番号が見える倍率で
   showCross(true); setAligning(true);
   alignL = [map.addListener("center_changed", alignSoon), map.addListener("zoom_changed", alignSoon)];
@@ -2732,7 +2732,7 @@ function alignExit() {
 function alignGoFit() {   // 「この筆を合わせる」: 十字の下の筆を選び、枠を十字に付ける（目印があれば、その位置から）
   if (!align || align.phase !== "pick" || !align.hit || align.busy) return;
   const { file, d, f } = align.hit, ex = alignExisting(file, f, d), same = f.s ? d.feats.filter(x => x.s === f.s) : [];
-  align = { phase: "fit", fix: { file, d, f, ex, ns: same.length, mates: same.filter(x => x !== f) }, hit: null, step: align.step, rs: align.rs, ra: align.ra, ss: align.ss, rd: 0, sd: 0, busy: false, err: "", gz: null };   // rd: 今回、枠を回した角度（度。右まわりが正。決定で保存）   // ns: 同じ図面の筆の数（帯に出す）。mates: 同じ図面のほかの筆（画面に固定の細い枠で見せる）
+  align = { phase: "fit", fix: { file, d, f, ex, ns: same.length, mates: same.filter(x => x !== f) }, hit: null, step: align.step, rs: align.rs, ra: align.ra, ss: align.ss, rd: 0, sd: 0, busy: false, err: "", gz: null };   // sd: 今回、枠を拡大・縮小した分（％。足し引き。決定で保存）・rd: 今回、枠を回した角度（度。右まわりが正。決定で保存）   // ns: 同じ図面の筆の数（帯に出す）。mates: 同じ図面のほかの筆（画面に固定の細い枠で見せる）
   alignDrawHit();   // 選び中の青い枠を消す（合わせ中は、画面に固定の枠を使う）
   if (parcelOverlay) parcelOverlay.draw();   // 合わせ中の図面の枠は、地図の上には出さない
   map.setCenter({ lat: ex ? ex.lat : f.la, lng: ex ? ex.lng : f.lo });
@@ -2787,9 +2787,16 @@ function alignRotate(dir) {   // ↺（dir = -1）・↻（+1）: 画面に固�
   align.rd = Math.round((align.rd + dir * ALIGN_ROT_STEPS[align.rs]) * 100) / 100;
   alignRender();
 }
+function alignScaleK(base, sd) { return Math.round((1 + ((base - 1) * 100 + sd) / 100) * 1e4) / 1e4; }   // 枠を作った倍率 base から sd ％ 動かした倍率（0.0001 刻み。限りの判定は、丸めてから）
+function alignScaleClamp() {   // 範囲（全図面 / この図面）を切り替えたとき、今回の拡大縮小で倍率が 0.5〜2 の外に出てしまうなら、ちょうど限りに収める
+  if (!align || align.phase !== "fit" || !align.fix.f.s) return;
+  const base = scaleParts(align.fix.d.scl, align.fix.f.s, align.ra).scope, k = alignScaleK(base, align.sd);
+  if (k > 2) align.sd = Math.round((100 - (base - 1) * 100) * 100) / 100;
+  else if (k < 0.5) align.sd = Math.round((-50 - (base - 1) * 100) * 100) / 100;
+}
 function alignScale(dir) {   // －（dir = -1）・＋（+1）: 画面に固定の枠を、十字を中心に 1 歩（縮尺の段）縮小・拡大する。保存は「決定」
   if (!align || align.phase !== "fit" || align.busy || !align.fix.f.s) return;
-  const base = scaleParts(align.fix.d.scl, align.fix.f.s, align.ra).scope, sd = Math.round((align.sd + dir * ALIGN_SCALE_STEPS[align.ss]) * 100) / 100, k = 1 + ((base - 1) * 100 + sd) / 100;
+  const base = scaleParts(align.fix.d.scl, align.fix.f.s, align.ra).scope, sd = Math.round((align.sd + dir * ALIGN_SCALE_STEPS[align.ss]) * 100) / 100, k = alignScaleK(base, sd);
   if (k < 0.5 || k > 2) return;   // 倍率は 0.5〜2 まで
   align.sd = sd;
   alignRender();
@@ -2835,7 +2842,7 @@ async function alignCommit() {   // 「決定」: 十字の下の位置を、そ
     showToast("目印を登録した: " + a.chiban + (rd ? "　角度 " + degText(rd) : "") + (sd ? "　縮尺 " + (sd > 0 ? "+" : "−") + Math.abs(sd) + "%" : ""));
     parcelRefresh();
   } catch (e) {
-    if (e && e.fresh) { parcelAnchorsChanged(e.fresh); parcelRefresh(); }   // 断ったときは、読み直した最新の目印・角度を手元に反映して、地区を作り直す（そうしないと、選び直しても古い角度のまま、同じ理由で断られ続ける）
+    if (e && e.fresh) { parcelAnchorsChanged(e.fresh); parcelRefresh(); }   // 断ったときは、読み直した最新の目印・角度・縮尺を手元に反映して、地区を作り直す（そうしないと、選び直しても古い角度・縮尺のまま、同じ理由で断られ続ける）
     if (align === me) { me.busy = false; me.err = "保存できなかった: " + anchorErr(e); alignRender(); }
   }
 }
@@ -2902,7 +2909,7 @@ async function scaleReset(all, sheet) {   // 設定の窓: 保存済みの縮尺
 }
 async function anchorDelete(a) {
   if (anchorBusy) return;
-  if (!confirm("目印「" + alignLabelOf(a) + "」を消す？（その図面に、ほかの目印が無ければ、図面の筆は元のデータの位置に戻る（保存した角度は、そのまま掛かる）。図面番号の無い筆データでは、近くの筆が戻る）")) return;
+  if (!confirm("目印「" + alignLabelOf(a) + "」を消す？（その図面に、ほかの目印が無ければ、図面の筆は元のデータの位置に戻る（保存した角度・縮尺は、そのまま掛かる）。図面番号の無い筆データでは、近くの筆が戻る）")) return;
   const cfg = ghCfg();
   if (!cfg) { $("anchorMsg").textContent = "トークンが未設定"; return; }
   anchorBusy = true; $("anchorMsg").textContent = "消している…";
@@ -2931,7 +2938,7 @@ $("rotStep").onclick = () => { if (align) { align.rs = (align.rs + 1) % ALIGN_RO
 $("scaleM").onclick = () => alignScale(-1);
 $("scaleP").onclick = () => alignScale(1);
 $("scaleStep").onclick = () => { if (align) { align.ss = (align.ss + 1) % ALIGN_SCALE_STEPS.length; alignRender(); } };
-$("rotScope").onclick = () => { if (align) { align.ra = !align.ra; alignRender(); } };
+$("rotScope").onclick = () => { if (align) { align.ra = !align.ra; alignScaleClamp(); alignRender(); } };
 // ---- end parcel align ----
 // ---- end parcels ----
 
