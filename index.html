@@ -1386,6 +1386,54 @@ function parcelResult(row) {   // 筆 1 つを、Google の検索結果と同じ
   const f = row.f;
   return { formatted_address: (row.d.prefix || "") + f.a + " " + f.c, geometry: { location: { lat: () => f.la, lng: () => f.lo }, location_type: "APPROXIMATE" }, address_components: [], types: ["parcel"], mapZoom: 19 };
 }
+// メモ（保存した訂正）から探す（2026-12-27、本人の指示「検索の優先度は メモ → 筆データ → Google」）。入れた文字が番地で終わるとき、保存した住所（pin.address）が同じ番地のものを探す。
+// 自分で直した住所なので、位置は本物（「おおよそ」にしない）。同じ番地が無いとき、入れた番地が枝番なしなら、その枝番（123 に対する 123-1・123-2）を「近い番地」で出す。
+// 番地で終わらない入力・メモの自由な文章（memo 欄）は探さない（住所の検索ではないため）。町名の合わせ方は、どちらかが他方の続きで、境目が市区郡町村などの区切りのとき（「北ダミー町」は「ダミー町」に当たらない）
+// 町名なしで保存した住所（「123」「123-4」。本人の保存はほとんどこの形）は、町が分からないので、保存した点の位置が、入れた町の地区（筆データの目録の範囲）に入っているときだけ当てる。
+//   目録が読めない（トークンなし・通信できない）ときは、町名なしの保存には当てない。地区の範囲は重なる所があり、同じ番号が両方の地区にあって、その重なりに点があると、取り違えうる（まれ）
+function memoKey(s) { return parcelNorm(normalizeForCopy(s)).replace(/大字/g, ""); }
+function townAgrees(x, y) {
+  if (!x || !y) return false;
+  const [lo, sh] = x.length >= y.length ? [x, y] : [y, x];
+  if (!lo.endsWith(sh)) return false;
+  const k = lo.length - sh.length;
+  return k === 0 || /[市区郡町村県都府道]/.test(lo[k - 1]);
+}
+const MEMO_BOX_MARGIN = 0.002;   // 地区の範囲の外側の余裕（度。約 200 m）
+function bareLot(address) { const m = normalizeForCopy(address).match(/^(\d{1,5}(?:-\d{1,5}){0,2})(?:番地|番)?$/); return m ? m[1] : ""; }   // 町名なしの番地（「123」「123-4」）
+function townBoxes(idx, pre) {   // 入れた町の地区の範囲（目録の bbox [西, 南, 東, 北]）。町が目録に無ければ []
+  const out = [];
+  for (const h of parcelAreaMatches(idx, pre)) { const e = idx.files.find(x => x.file === h.file); if (e && e.bbox) out.push(e.bbox); }
+  return out;
+}
+function memoLookup(q, list, idx) {   // { kind: "exact" | "near", lot, rows: [pin] }。入力が番地で終わらない・当たる保存がない → null。idx: 筆データの目録（あれば、町名なしの保存にも当てる）
+  const t = lotTailFull(q);
+  if (!t) return null;
+  const qpre = memoKey(t.pre);
+  let boxes = null;
+  const exact = [], near = [];
+  for (const p of list || []) {
+    if (!p || p.deleted || typeof p.address !== "string" || typeof p.lat !== "number" || typeof p.lng !== "number") continue;
+    const a = lotTailFull(p.address);
+    let lot;
+    if (a) { if (!townAgrees(qpre, memoKey(a.pre))) continue; lot = a.lot; }
+    else {
+      lot = bareLot(p.address);
+      if (!lot || !idx) continue;
+      boxes = boxes || townBoxes(idx, t.pre);
+      const m = MEMO_BOX_MARGIN;
+      if (!boxes.some(b => p.lng >= b[0] - m && p.lng <= b[2] + m && p.lat >= b[1] - m && p.lat <= b[3] + m)) continue;
+    }
+    if (lot === t.lot) exact.push(p);
+    else if (!t.lot.includes("-") && lot.startsWith(t.lot + "-")) near.push({ p, e: Number(lot.slice(t.lot.length + 1).split("-")[0]) });
+  }
+  if (exact.length) return { kind: "exact", lot: t.lot, rows: exact.slice(0, 5) };
+  if (near.length) return { kind: "near", lot: t.lot, rows: near.sort((x, y) => x.e - y.e).slice(0, 5).map(x => x.p) };
+  return null;
+}
+function memoResult(p, pre) {   // 保存した訂正 1 つを、Google の検索結果と同じ形に。位置は自分で決めた点（ROOFTOP 扱い）。倍率 19 で寄る（筆の枠と番号が見える）。pre: 入れた文字の、番地より前（町名なしで保存した住所には、これを前に付けて、窓に出す・外の地図へコピーする住所にする）
+  return { formatted_address: bareLot(p.address) ? (pre || "") + p.address : p.address, geometry: { location: { lat: () => p.lat, lng: () => p.lng }, location_type: "ROOFTOP" }, address_components: [], types: ["memo"], mapZoom: 19 };
+}
 const PARCEL_SEARCH_MS = 20000;   // 筆データでの検索を待つ上限。初めての地区の読み込みが長引いても、これまでの流れ（町の位置・-1 の探し直し）に戻る（読み込みは裏で続く）
 const raceTimeout = (p, ms) => { let tm; return Promise.race([p, new Promise(res => { tm = setTimeout(() => res(null), ms); })]).finally(() => clearTimeout(tm)); };
 $("searchForm").onsubmit = async e => {
@@ -1401,25 +1449,19 @@ $("searchForm").onsubmit = async e => {
     if (!town) { resultsMsg("現在地の町名が取れていないので、番地だけでは探せない。町名から入れて"); return; }   // 番地だけの検索は当たらず、Google への問い合わせ（1 日 300 回）を使うだけになる
     q = town + normalizeForCopy(q); withTownNote = true;
   }
-  resultsMsg(withTownNote ? "検索中（現在地の町名を付けた）: " + q : "検索中");
-  const req = { address: q, region: "jp", componentRestrictions: { country: "JP" } };
-  const b = map.getBounds();
-  if (b) req.bounds = b;   // いま見ている範囲を優先（絞り込みではない）
   const n = parentLotOf(q), tailF = lotTailFull(q), pTail = tailF && parcelEnabled() ? tailF : null;   // tailF: 番地で終わる入力（枝番つきも）。pTail: そのうち、筆データで探せるとき
-  let results, lotNote = "";
-  try {
-    ({ results } = await geocodeCounted(req));
-  } catch (err) {
+  let results = null, lotNote = "";
+  // 優先度（本人の指示 2026-12-27）: ① メモ（保存した訂正）→ ② 筆データ → ③ Google。上で見つかれば、下は使わない（Google の枠も使わない）
+  if (tailF) {
+    const idxM = parcelEnabled() ? await raceTimeout(parcelIndex().catch(() => null), PARCEL_SEARCH_MS) : null;   // 目録（町名なしの保存に町を当てるため。小さいファイルで、控えもある）
     if (mySeq !== searchSeq) return;
-    if ((!n && !pTail) || !err || err.code !== "ZERO_RESULTS") {
-      resultsMsg(err && err.code === "ZERO_RESULTS" ? "見つからない" : "検索できない（" + ((err && (err.code || err.message)) || "不明") + "）");
-      return;
+    const mm = memoLookup(q, pins, idxM);
+    if (mm && mm.rows.length) {
+      results = mm.rows.map(p => memoResult(p, tailF.pre));
+      if (mm.kind === "near") lotNote = "「" + mm.lot + "」のメモは無かった。同じ番号の、保存したメモの住所を出している（入れた番地とは別の土地）";
     }
-    results = [];   // 何も返らなかった。番地を探し直す（下）
   }
-  if (mySeq !== searchSeq) return;
-  const noLot = (results || []).every(isAddressAnswer) && !(results || []).some(r => lotOfResult(r));   // 番地まで出た答えがない（道路・施設などの答えは除く）
-  if (pTail && noLot) {   // 筆データで探す（Google の枠は使わない）。見つかれば、枝番「-1」の探し直しはしない
+  if (!results && pTail) {   // 筆データ（Google の枠は使わない）。初めての地区は読み込みに数秒かかる。見つからなければ ③ へ
     resultsMsg("筆データで探している");
     const pr = await raceTimeout(parcelLookup(q).catch(() => null), PARCEL_SEARCH_MS);
     if (mySeq !== searchSeq) return;
@@ -1428,15 +1470,33 @@ $("searchForm").onsubmit = async e => {
       lotNote = pr.kind === "exact" ? "筆データ（概略）の位置。数十 m ずれることがある" : "「" + pr.lot + "」の筆は筆データに無かった。同じ番号の近い番地を出している（筆データ・概略の位置。数十 m ずれることがある）";
     }
   }
-  if (n && noLot && !lotNote) {
-    resultsMsg("「" + n + "」の番地は見つからない。近い番地（" + n + "-1）を探している");
-    const alt = await branchResults(req, q, n);
+  if (!results) {   // ③ Google
+    resultsMsg(withTownNote ? "検索中（現在地の町名を付けた）: " + q : "検索中");
+    const req = { address: q, region: "jp", componentRestrictions: { country: "JP" } };
+    const b = map.getBounds();
+    if (b) req.bounds = b;   // いま見ている範囲を優先（絞り込みではない）
+    try {
+      ({ results } = await geocodeCounted(req));
+    } catch (err) {
+      if (mySeq !== searchSeq) return;
+      if (!n || !err || err.code !== "ZERO_RESULTS") {
+        resultsMsg(err && err.code === "ZERO_RESULTS" ? "見つからない" : "検索できない（" + ((err && (err.code || err.message)) || "不明") + "）");
+        return;
+      }
+      results = [];   // 何も返らなかった。番地を探し直す（下）
+    }
     if (mySeq !== searchSeq) return;
-    if (alt.list.length) { results = alt.list; lotNote = "「" + n + "」は見つからなかった。近い番地を出している（入れた番地とは別の土地）"; }
-    else if (alt.err && !(results && results.length)) { resultsMsg("検索できない（" + (alt.err.code || alt.err.message || "不明") + "）"); return; }
-    else if (results && results.length) lotNote = alt.err ? "「" + n + "」の番地は調べられなかった（通信か上限）。出ているのは町の位置まで" : "「" + n + "」の番地までは見つからなかった。出ているのは町の位置まで";
+    const noLot = (results || []).every(isAddressAnswer) && !(results || []).some(r => lotOfResult(r));   // 番地まで出た答えがない（道路・施設などの答えは除く）
+    if (n && noLot) {
+      resultsMsg("「" + n + "」の番地は見つからない。近い番地（" + n + "-1）を探している");
+      const alt = await branchResults(req, q, n);
+      if (mySeq !== searchSeq) return;
+      if (alt.list.length) { results = alt.list; lotNote = "「" + n + "」は見つからなかった。近い番地を出している（入れた番地とは別の土地）"; }
+      else if (alt.err && !(results && results.length)) { resultsMsg("検索できない（" + (alt.err.code || alt.err.message || "不明") + "）"); return; }
+      else if (results && results.length) lotNote = alt.err ? "「" + n + "」の番地は調べられなかった（通信か上限）。出ているのは町の位置まで" : "「" + n + "」の番地までは見つからなかった。出ているのは町の位置まで";
+    }
+    if (!lotNote && tailF && tailF.lot.includes("-") && noLot && results && results.length) lotNote = "「" + tailF.lot + "」の番地までは見つからなかった。出ているのは町の位置まで";   // 枝番つきで探して、番地まで出なかった（枝番なしは、上の -1 の探し直しが断り書きを付ける）
   }
-  if (!lotNote && tailF && tailF.lot.includes("-") && noLot && results && results.length) lotNote = "「" + tailF.lot + "」の番地までは見つからなかった。出ているのは町の位置まで";   // 枝番つきで探して、番地まで出なかった（枝番なしは、上の -1 の探し直しが断り書きを付ける）
   if (!results || !results.length) { resultsMsg("見つからない"); return; }   // reject ではなく空で返る場合の保険
   results = results.slice(0, 5);
   if (results.length === 1) { showResult(results[0], q, lotNote); return; }
