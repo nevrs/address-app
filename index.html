@@ -154,9 +154,10 @@
 <div id="candDbg" hidden></div>
 <div id="toast" hidden role="status"></div>
 <div id="cross" hidden></div>
-<div id="ghost" hidden aria-hidden="true"><svg width="1" height="1" style="position:absolute;left:0;top:0;overflow:visible"><path id="ghostPath" fill="rgba(26,115,232,.10)" stroke="#1a73e8" stroke-width="2" stroke-linejoin="round" fill-rule="evenodd"></path><text id="ghostNo" x="8" y="-8" style="font:700 13px -apple-system,sans-serif;fill:#0b57d0;stroke:#fff;stroke-width:3px;paint-order:stroke"></text></svg></div>
+<div id="ghost" hidden aria-hidden="true"><svg width="1" height="1" style="position:absolute;left:0;top:0;overflow:visible"><path id="ghostSheet" fill="none" stroke="rgba(26,115,232,.55)" stroke-width="1" stroke-linejoin="round"></path><path id="ghostPath" fill="rgba(26,115,232,.10)" stroke="#1a73e8" stroke-width="2" stroke-linejoin="round" fill-rule="evenodd"></path><text id="ghostNo" x="8" y="-8" style="font:700 13px -apple-system,sans-serif;fill:#0b57d0;stroke:#fff;stroke-width:3px;paint-order:stroke"></text></svg></div>
 <div id="alignbar" hidden>
   <div id="alignInfo"></div>
+  <div id="alignNextRow" class="arow" hidden><button id="alignNext" type="button">次の目印のない図面へ</button></div>
   <div id="alignNudge" class="arow nudge" hidden><button id="nudgeL" type="button" title="枠を左へ">◀</button><button id="nudgeU" type="button" title="枠を上へ">▲</button><button id="nudgeD" type="button" title="枠を下へ">▼</button><button id="nudgeR" type="button" title="枠を右へ">▶</button><button id="nudgeStep" type="button" title="動かす幅を替える">1 画素</button></div>
   <div class="arow"><button id="alignGo" type="button" class="primary" hidden>この筆を合わせる</button><button id="alignOk" type="button" class="primary" hidden>決定</button><button id="alignBack" type="button" hidden>選び直す</button><button id="alignCancel" type="button">やめる</button></div>
 </div>
@@ -2281,15 +2282,19 @@ async function parcelData(file) {   // 1 地区のデータ（読み込み済み
   return e.p;
 }
 const PARCEL_STROKE = "rgba(178,52,32,0.75)", PARCEL_FILL = "rgba(178,52,32,0.07)", PARCEL_STROKE_OTHER = "rgba(120,120,120,0.55)";
+const PARCEL_STROKE_NOANCHOR = "rgba(224,112,0,0.95)", PARCEL_FILL_NOANCHOR = "rgba(224,112,0,0.08)", PARCEL_DASH = [5, 3];   // 位置合わせの間だけ: 目印のない図面の筆は、橙の破線（目印のある図面と見分ける）
 const PARCEL_FONT = "11px -apple-system, 'Hiragino Sans', sans-serif";
 // 描く（canvas の ctx に）。ids: 描く筆の番号、toPx(緯度, 経度) → [x, y]（canvas の中の画素）、o: { labels, zoom }。描いた筆の数を返す
 // 番号は、筆の枠（画素）が文字より大きいものだけ。枠が潰れた筆（代表点だけ）は、十分寄った（PARCEL_LABEL_ZOOM + 1 以上）ときだけ
 // 数字でない地番（道・水など、数字で始まらないもの。is_numeric_chiban = false）は、枠を薄くして、番号は出さない
+// o.unanchored: 位置合わせの間。目印のない図面（図面番号のある筆で、その図面に目印が無い）の筆を、橙の破線で。o.hideSheet: 合わせ中の図面（画面に固定の枠で見せるので、地図の上の枠は出さない）
 function drawParcels(ctx, d, ids, toPx, o) {
   ctx.lineJoin = "round"; ctx.lineWidth = 1;
   const px = [];
   for (const i of ids) {
     const f = d.feats[i];
+    if (o.hideSheet && f.s === o.hideSheet) continue;
+    const un = !!o.unanchored && !!f.s && !d.sheetAnch.has(f.s);
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     if (f.rings.length) {
       ctx.beginPath();
@@ -2301,13 +2306,15 @@ function drawParcels(ctx, d, ids, toPx, o) {
         }
         ctx.closePath();
       }
-      if (f.n) { ctx.fillStyle = PARCEL_FILL; ctx.fill(); }
-      ctx.strokeStyle = f.n ? PARCEL_STROKE : PARCEL_STROKE_OTHER;
+      if (o.unanchored) ctx.setLineDash(un ? PARCEL_DASH : []);
+      if (f.n) { ctx.fillStyle = un ? PARCEL_FILL_NOANCHOR : PARCEL_FILL; ctx.fill(); }
+      ctx.strokeStyle = f.n ? (un ? PARCEL_STROKE_NOANCHOR : PARCEL_STROKE) : PARCEL_STROKE_OTHER;
       ctx.stroke();
     }
     px.push([i, x0, x1, y0, y1]);
   }
-  if (!o.labels) return ids.length;
+  if (o.unanchored) ctx.setLineDash([]);
+  if (!o.labels) return px.length;
   ctx.font = PARCEL_FONT; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineWidth = 3; ctx.lineJoin = "round";
   for (const [i, x0, x1, y0, y1] of px) {
     const f = d.feats[i];
@@ -2319,7 +2326,7 @@ function drawParcels(ctx, d, ids, toPx, o) {
     ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.strokeText(f.c, q[0], q[1]);
     ctx.fillStyle = "#7a1f12"; ctx.fillText(f.c, q[0], q[1]);
   }
-  return ids.length;
+  return px.length;
 }
 function parcelOverlayClass() {   // google.maps が読み込まれてから作る（OverlayView を継承するため）
   if (ParcelOverlay) return ParcelOverlay;
@@ -2365,8 +2372,9 @@ function renderParcelCanvas(ov) {   // 画面より半分ずつ広い範囲に�
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
   const toPx = (la, lo) => { const p = proj.fromLatLngToDivPixel(new google.maps.LatLng(la, lo)); return [p.x - left, p.y - top]; };
-  let n = 0;
-  for (const d of sets) n += drawParcels(ctx, d, queryParcels(d, west, south, east, north), toPx, { labels: z >= PARCEL_LABEL_ZOOM, zoom: z });
+  let n = 0;   // 映っている筆の数（合わせ中の図面を隠していても数える: 全部隠れても、目印のひし形と出典は出し続ける）
+  const hideSheet = align && align.phase === "fit" ? align.fix.f.s : "";   // 合わせ中の図面は、画面に固定の枠で見せる
+  for (const d of sets) { const ids = queryParcels(d, west, south, east, north); drawParcels(ctx, d, ids, toPx, { labels: z >= PARCEL_LABEL_ZOOM, zoom: z, unanchored: !!align, hideSheet }); n += ids.length; }
   if (align && parcelIdx) drawAnchorMarks(ctx, toPx, parcelIdx.anchors);
   cv.style.display = n ? "" : "none";
   setParcelDrawn(n);
@@ -2378,12 +2386,15 @@ function renderParcelCredit() {   // 地図の右上の、出典と注意（筆�
   baseCtl.parcelCredit.hidden = !on;
   baseCtl.parcelCredit.textContent = on ? parcelIdx.credit : "";
 }
-let parcelSeq = 0;
+let parcelSeq = 0, parcelLoadSeq = 0;   // parcelLoadSeq: いま読み込んでいる最中の呼び出しの番号（0 = 読み込んでいない）
+function parcelLoading() { return parcelLoadSeq !== 0 && parcelLoadSeq === parcelSeq; }   // 地区を読み込んでいる最中か（新しい呼び出しや作り直しで番号が進めば、古い分は数えない）
 async function parcelRefresh() {   // 地図が止まったとき・設定を変えたとき: 映っている範囲に重なる地区を読み込んで描く
   if (!map || !parcelOverlay) return;
   const seq = ++parcelSeq, z = map.getZoom(), b = map.getBounds();
-  if (!parcelEnabled() || typeof z !== "number" || z < PARCEL_MIN_ZOOM || !b) { parcelOverlay.draw(); return; }
+  if (!parcelEnabled() || typeof z !== "number" || z < PARCEL_MIN_ZOOM || !b) { parcelOverlay.draw(); if (align) alignTick(); return; }   // 読み込まない（帯の「読み込んでいる」を消す）
   parcelStatus = "";   // 問題があれば、下で入れ直す（読めたら消える）
+  parcelLoadSeq = seq;
+  if (align) alignTick();   // 位置合わせの帯とボタンに、読み込み中であることを出す
   try {
     const idx = await parcelIndex();
     const SW = b.getSouthWest(), NE = b.getNorthEast();
@@ -2392,10 +2403,11 @@ async function parcelRefresh() {   // 地図が止まったとき・設定を変
     for (const e of idx.files) {
       if (e.bbox[2] >= west && e.bbox[0] <= east && e.bbox[3] >= south && e.bbox[1] <= north) {
         try { await parcelData(e.file); } catch (err) { if (seq === parcelSeq) parcelStatus = err.message || String(err); }   // ほかの地区は続ける（古い呼び出しの失敗は、状態に書かない）
-        if (seq !== parcelSeq) return;   // 待っている間に、地図がまた動いた（最後の呼び出しが描く）
+        if (seq !== parcelSeq) { if (align) alignTick(); return; }   // 待っている間に、地図がまた動いた（最後の呼び出しが描く。作り直しに追い越されただけなら、帯だけ描き直す）
       }
     }
   } catch (e) { if (seq === parcelSeq) parcelStatus = e.message || String(e); }   // 目録が読めない
+  if (parcelLoadSeq === seq) parcelLoadSeq = 0;
   if (seq === parcelSeq) parcelOverlay.draw();
   renderParcelDlg();
   if (align) alignTick();   // 位置合わせの間に読み込めた分で、十字の下の筆を探し直す
@@ -2435,7 +2447,7 @@ $("parcelOn").onchange = () => {
 // 使い方: 設定の「位置合わせ」→ 合わせたい筆の中に十字を置く →「この筆を合わせる」→ 筆の枠（青）が十字に付いてくる。地図を動かして、建物・道に枠を重ねる（矢印は 1 画素ずつ）→「決定」。
 // 決めた位置（そのときの十字の下）が、その筆の本当の位置。データ用リポの parcels/anchors.json に書く（pins.json と同じ、Contents API）。位置の表示は、元のデータの位置・登録済みの目印からのずれを m で出す。
 // 十字の下の経緯度が答え: 枠は画面に固定で、地図のほうが動く。画素の単位は、Google 地図と同じ（世界の幅 = 256 × 2^倍率 画素）
-let alignL = [], alignRaf = 0, alignPoly = null, anchorBusy = false, alignRepo = "";   // align（状態の本体）は、移動モードの moving と並べて宣言してある
+let alignL = [], alignRaf = 0, alignPoly = null, anchorBusy = false, alignRepo = "", alignSeen = new Set();   // alignSeen: 「次の目印のない図面へ」で行った図面（このモードの間は飛ばす）   // align（状態の本体）は、移動モードの moving と並べて宣言してある
 const ALIGN_STEPS = [1, 4, 16];   // 矢印 1 回で動かす幅（画素）
 function mercPx(lat, lng, z) {   // 経緯度 → 世界の画素（x は東、y は南へ増える）
   const sz = 256 * Math.pow(2, z), sn = Math.min(0.9999, Math.max(-0.9999, Math.sin(lat * Math.PI / 180)));
@@ -2477,8 +2489,8 @@ function parcelAt(sets, lat, lng) {   // 点を含む、番号のある筆（set
   }
   return best ? { file: best.file, d: best.d, f: best.f } : null;
 }
-function ghostPath(f, z) {   // 筆の枠を、代表点を原点にした画素の道（SVG の d）で
-  const o = mercPx(f.la, f.lo, z), out = [];
+function ghostPath(f, z, from) {   // 筆の枠を、代表点を原点にした画素の道（SVG の d）で。from: 原点にする筆（省略すると f 自身。同じ図面のほかの筆を、合わせる筆の代表点からの位置で描くとき）
+  const o = mercPx((from || f).la, (from || f).lo, z), out = [];
   for (const r of f.rings) {
     for (let k = 0; k < r.length; k += 2) { const p = mercPx(r[k + 1], r[k], z); out.push((k ? "L" : "M") + (p[0] - o[0]).toFixed(1) + " " + (p[1] - o[1]).toFixed(1)); }
     out.push("Z");
@@ -2568,7 +2580,7 @@ function alignDrawHit() {   // 選び中: 十字の下の筆の枠を、地図�
 function alignGhost() {   // 合わせ中: 筆の枠（画面に固定。原点 = 十字）。倍率が変わったときだけ道を作り直す
   const g = $("ghost"), z = map && map.getZoom();
   if (!align || align.phase !== "fit" || typeof z !== "number") { g.hidden = true; return; }
-  if (align.gz !== z) { $("ghostPath").setAttribute("d", ghostPath(align.fix.f, z)); $("ghostNo").textContent = align.fix.f.c; align.gz = z; }
+  if (align.gz !== z) { $("ghostPath").setAttribute("d", ghostPath(align.fix.f, z)); $("ghostSheet").setAttribute("d", align.fix.mates.map(m => ghostPath(m, z, align.fix.f)).join("")); $("ghostNo").textContent = align.fix.f.c; align.gz = z; }
   g.hidden = false;
 }
 function alignRender() {   // 画面の下の帯: いまの筆・ずれ・ボタン
@@ -2577,10 +2589,15 @@ function alignRender() {   // 画面の下の帯: いまの筆・ずれ・ボタ
   const pick = align.phase === "pick", z = map.getZoom(), c = map.getCenter(), lines = [];
   if (pick) {
     lines.push(align.hit ? "十字の下の筆: " + alignLabelOf({ chiban: align.hit.f.c, area: align.hit.f.a }) + (alignExisting(align.hit.file, align.hit.f, align.hit.d) ? "（目印あり。登録した位置から直せる）" : "（目印なし）") : "十字を、合わせたい筆の中に置く（枠は倍率 " + PARCEL_MIN_ZOOM + " 以上で出る）");
+    let all = 0, anc = 0;
+    for (const st of alignSets()) { all += st.d.sheets || 0; anc += st.d.sheetsAnch || 0; }
+    if (all) lines.push("読み込み済みの図面 " + all + " 枚のうち、目印のある図面 " + anc + " 枚（橙の破線の枠 = 目印のない図面）");
+    if (parcelLoading()) lines.push("筆のデータを読み込んでいる（終わるまで、「次の目印のない図面へ」は押せない）");
+    else if (!alignSets().length) lines.push("筆のデータが、まだ無い（この範囲に無いか、読み込めなかった）。地図を動かすと、読み直す");
     if (align.hit && align.hit.f.s) lines.push("図面 " + align.hit.f.s + "（この図面の目印 " + ((align.hit.d.sheetAnch && align.hit.d.sheetAnch.get(align.hit.f.s)) || 0) + " 件）。決定すると、この図面の筆がまとめて動く");
   } else if (c) {
     const f = align.fix.f;
-    lines.push("筆 " + alignLabelOf({ chiban: f.c, area: f.a }) + " の青い枠を、地図の建物・道に重ねる（地図を動かす。矢印は枠を動かす向き）");
+    lines.push("筆 " + alignLabelOf({ chiban: f.c, area: f.a }) + " の青い枠を、地図の建物・道に重ねる（" + (align.fix.mates.length ? "同じ図面のほかの筆は細い線。" : "") + "地図を動かす。矢印は枠を動かす向き）");
     lines.push("元のデータの位置から  " + offsetText(f.rla, f.rlo, c.lat(), c.lng()));
     if (align.fix.ex) lines.push("登録済みの目印から  " + offsetText(align.fix.ex.lat, align.fix.ex.lng, c.lat(), c.lng()));
     if (f.s) lines.push("決定すると、図面 " + f.s + " の " + align.fix.ns + " 筆が、まとめて動く（この図面の目印 " + ((align.fix.d.sheetAnch && align.fix.d.sheetAnch.get(f.s)) || 0) + " 件。複数あれば、近い目印に引かれる）");
@@ -2590,6 +2607,7 @@ function alignRender() {   // 画面の下の帯: いまの筆・ずれ・ボタ
   $("alignInfo").textContent = lines.join("\n");
   $("alignNudge").hidden = pick;
   $("alignGo").hidden = !pick; $("alignOk").hidden = pick; $("alignBack").hidden = pick;
+  $("alignNextRow").hidden = !pick; $("alignNext").disabled = align.busy || parcelLoading() || !alignSets().length;
   $("alignGo").disabled = !align.hit || align.busy;
   $("alignOk").disabled = align.busy; $("alignBack").disabled = align.busy; $("alignCancel").disabled = align.busy;
   $("nudgeStep").textContent = ALIGN_STEPS[align.step] + " 画素";
@@ -2625,6 +2643,7 @@ function alignEnter() {
 function alignExit() {
   for (const l of alignL) l.remove();
   alignL = [];
+  alignSeen.clear();
   if (alignRaf) { cancelAnimationFrame(alignRaf); alignRaf = 0; }
   align = null;
   alignDrawHit();
@@ -2634,16 +2653,56 @@ function alignExit() {
 }
 function alignGoFit() {   // 「この筆を合わせる」: 十字の下の筆を選び、枠を十字に付ける（目印があれば、その位置から）
   if (!align || align.phase !== "pick" || !align.hit || align.busy) return;
-  const { file, d, f } = align.hit, ex = alignExisting(file, f, d);
-  align = { phase: "fit", fix: { file, d, f, ex, ns: f.s ? d.feats.filter(x => x.s === f.s).length : 0 }, hit: null, step: align.step, busy: false, err: "", gz: null };   // ns: 同じ図面の筆の数（帯に出す）
+  const { file, d, f } = align.hit, ex = alignExisting(file, f, d), same = f.s ? d.feats.filter(x => x.s === f.s) : [];
+  align = { phase: "fit", fix: { file, d, f, ex, ns: same.length, mates: same.filter(x => x !== f) }, hit: null, step: align.step, busy: false, err: "", gz: null };   // ns: 同じ図面の筆の数（帯に出す）。mates: 同じ図面のほかの筆（画面に固定の細い枠で見せる）
   alignDrawHit();   // 選び中の青い枠を消す（合わせ中は、画面に固定の枠を使う）
+  if (parcelOverlay) parcelOverlay.draw();   // 合わせ中の図面の枠は、地図の上には出さない
   map.setCenter({ lat: ex ? ex.lat : f.la, lng: ex ? ex.lng : f.lo });
   alignRender();
 }
 function alignBack() {   // 「選び直す」
   if (!align || align.phase !== "fit" || align.busy) return;
   align = { phase: "pick", hit: null, step: align.step, busy: false, err: "" };
+  if (parcelOverlay) parcelOverlay.draw();   // 図面の枠を地図に戻す
   alignTick();
+}
+function alignNextPick(c) {   // 読み込み済みの地区で、目印のない図面（番号のある筆が 1 つ以上）のうち、まだ行っていないものの中で、地図の中心 c に近い順に見て、その図面の中心に近い筆のうち、十字を置いたときにその筆自身が選ばれるもの。無ければ null
+  const sets = alignSets(), cand = [];
+  for (const { d } of sets) {
+    const sum = new Map();   // 図面 → 番号のある筆の代表点の合計
+    for (const f of d.feats) {
+      if (!f.s || !f.n || d.sheetAnch.has(f.s) || alignSeen.has(f.s)) continue;
+      const e = sum.get(f.s) || sum.set(f.s, { la: 0, lo: 0, n: 0 }).get(f.s);
+      e.la += f.la; e.lo += f.lo; e.n++;
+    }
+    for (const [s, e] of sum) {
+      const la = e.la / e.n, lo = e.lo / e.n;
+      cand.push({ s, m: metersBetween(c.lat(), c.lng(), la, lo), la, lo, d });
+    }
+  }
+  cand.sort((a, b) => a.m - b.m);
+  for (const k of cand) {
+    const mids = [];
+    for (const f of k.d.feats) if (f.s === k.s) mids.push({ f, m: metersBetween(f.la, f.lo, k.la, k.lo) });
+    mids.sort((a, b) => a.m - b.m);
+    for (const x of mids) {   // 道・枠の無い筆・代表点が隣の図面の筆の下や自分の枠の外にある筆は、十字を置いても選ばれない（parcelAt が選ばない）。飛ばす
+      const h = parcelAt(sets, x.f.la, x.f.lo);
+      if (h && h.f === x.f) return { s: k.s, f: x.f };
+    }
+  }
+  return null;
+}
+function alignNext() {   // 「次の目印のない図面へ」: 地図の中心に近い、目印のない図面の、中心あたりの筆へ十字を持っていく。行った図面は飛ばす（全部行ったら、最初から）
+  if (!align || align.phase !== "pick" || align.busy || !map || parcelLoading() || !alignSets().length) return;   // 地区を読み込んでいる最中・まだ無いあいだは押せない（読み込めた分だけで数えて、行った図面の記憶を消したり、「無い」と誤って断らないため）
+  const c = map.getCenter();
+  if (!c) return;
+  let r = alignNextPick(c);
+  if (!r && alignSeen.size) { alignSeen.clear(); r = alignNextPick(c); }
+  if (!r) { align.err = "目印のない図面は、読み込み済みの地区には無い（地図を動かすと、ほかの地区も読み込まれる）"; alignRender(); return; }
+  alignSeen.add(r.s);
+  align.err = "";
+  map.setCenter({ lat: r.f.la, lng: r.f.lo });
+  if (map.getZoom() < PARCEL_LABEL_ZOOM) map.setZoom(PARCEL_LABEL_ZOOM + 1);
 }
 function alignNudge(dx, dy) {   // 矢印: 枠を、地図の上で (dx, dy) 向きに 1 歩（= 十字の下の点を、同じ向きに動かす）
   if (!align || align.phase !== "fit" || align.busy) return;
@@ -2668,7 +2727,10 @@ async function alignCommit() {   // 「決定」: 十字の下の位置を、そ
     if (cfg.r !== alignRepo) throw new Error("リポが変わった。やめて、やり直してほしい");   // 枠は、入れる前のリポのデータ
     const next = await anchorsWrite(cfg, doc => anchorsDocSet(doc, a, x => alignLegacy(x, file, f, d)));
     parcelAnchorsChanged(next);
-    if (align === me) alignExit();
+    if (align === me) {   // 位置合わせは続ける（次の図面へ進める）: 選び中に戻る。やめるときは「やめる」
+      align = { phase: "pick", hit: null, step: me.step, busy: false, err: "" };   // 十字の下の筆は、地区が読み直されたあと（parcelRefresh → alignTick）に見つかる
+      alignRender();
+    }
     showToast("目印を登録した: " + a.chiban + "（元のデータの位置から " + offsetText(f.rla, f.rlo, a.lat, a.lng) + "）");
     parcelRefresh();
   } catch (e) {
@@ -2708,6 +2770,7 @@ async function anchorDelete(a) {
 }
 $("alignBtn").onclick = () => { $("syncDlg").close(); alignEnter(); };
 $("alignGo").onclick = alignGoFit;
+$("alignNext").onclick = alignNext;
 $("alignOk").onclick = alignCommit;
 $("alignBack").onclick = alignBack;
 $("alignCancel").onclick = alignExit;
