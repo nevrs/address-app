@@ -96,7 +96,7 @@
   #ghost[hidden] { display: none; }
   #alignbar { position: fixed; left: 8px; right: 8px; bottom: calc(var(--barH, 60px) + 8px); z-index: 12; display: flex; flex-direction: column; gap: 6px; padding: 6px; border: 2px solid #1a73e8; border-radius: 12px; background: rgba(255,255,255,.97); box-shadow: 0 2px 8px rgba(0,0,0,.35); }   /* 下: よく押すもの。字は無し（説明は出さない） */
   #alignbar[hidden] { display: none; }
-  #alignTop { position: fixed; top: 0; left: 0; right: 0; height: var(--topH, 130px); z-index: 13; display: flex; flex-direction: column; gap: 8px; padding: calc(env(safe-area-inset-top) + 8px) 10px 8px; background: #fff; border-bottom: 2px solid #1a73e8; }   /* 上: 見出しと検索欄の場所を使う（位置合わせの間は検索しない）。1〜2 行の字と、たまにしか押さないもの */
+  #alignTop { position: fixed; top: 0; left: 0; right: 0; min-height: var(--topH, 130px); box-sizing: border-box; z-index: 13; display: flex; flex-direction: column; gap: 8px; padding: calc(env(safe-area-inset-top) + 8px) 10px 8px; background: #fff; border-bottom: 2px solid #1a73e8; }   /* 上: 見出しと検索欄の場所を使う（位置合わせの間は検索しない）。1〜2 行の字と、たまにしか押さないもの */
   #alignTop .trow { display: flex; gap: 8px; align-items: center; }
   #alignInfo { flex: 1; min-width: 0; font-size: 15px; line-height: 1.35; font-weight: 600; word-break: break-all; }
   #alignbar .arow { display: flex; gap: 6px; align-items: center; }
@@ -2198,7 +2198,7 @@ function sheetShiftAt(list, la, lo) {   // 同じ図面の目印（{ la, lo, dlo
   }
   return [dlo / sw, dla / sw];
 }
-function buildParcels(gj, anchors, rot) {   // GeoJSON → { feats, grid, bbox, prefix, anchored, sheets, sheetsAnch, sheetAnch }。枠は経緯度の並び（Float64Array）で持つ。形の違う筆は捨てる。anchors があれば、筆を平行に動かす（筆ごとに 1 つの量で、形は変えない）: 図面番号のある筆は、同じ図面の目印だけで（目印のある図面は、図面ぜんたいが動く。目印の無い図面は動かない）、図面番号の無い筆は、従来どおり目印からの距離で
+function buildParcels(gj, anchors, rot) {   // GeoJSON → { feats, grid, bbox, prefix, anchored, sheets, sheetsAnch, sheetAnch, rot }。枠は経緯度の並び（Float64Array）で持つ。形の違う筆は捨てる。anchors があれば、筆を平行に動かす（筆ごとに 1 つの量で、形は変えない）: 図面番号のある筆は、同じ図面の目印だけで（目印のある図面は、図面ぜんたいが動く。目印の無い図面は動かない）、図面番号の無い筆は、従来どおり目印からの距離で
   if (!gj || !Array.isArray(gj.features)) throw new Error("筆のデータの形が違う");
   const feats = [], grid = new Map();
   let W = 180, S = 90, E = -180, N = -90;
@@ -2259,7 +2259,7 @@ function buildParcels(gj, anchors, rot) {   // GeoJSON → { feats, grid, bbox, 
   }
   const area = gj.metadata && typeof gj.metadata.area === "string" ? gj.metadata.area : "";
   const pm = area.match(/^(.*?)大字/);
-  return { feats, grid, bbox: [W, S, E, N], prefix: pm ? pm[1] : "", anchored: shifts.length, sheets: sheetIds.size, sheetsAnch: bySheet.size, sheetAnch: new Map([...bySheet].map(([k, v]) => [k, v.length])) };   // prefix: 検索結果の表示に付ける市・区の名前（データの metadata.area の、「大字」より前）。anchored: 使えた目印の数。sheets: 図面の数・sheetsAnch: そのうち目印のある図面の数・sheetAnch: 図面ごとの目印の数
+  return { feats, grid, bbox: [W, S, E, N], prefix: pm ? pm[1] : "", anchored: shifts.length, rot: rot || null, sheets: sheetIds.size, sheetsAnch: bySheet.size, sheetAnch: new Map([...bySheet].map(([k, v]) => [k, v.length])) };   // prefix: 検索結果の表示に付ける市・区の名前（データの metadata.area の、「大字」より前）。anchored: 使えた目印の数。sheets: 図面の数・sheetsAnch: そのうち目印のある図面の数・sheetAnch: 図面ごとの目印の数
 }
 function queryParcels(d, west, south, east, north) {   // 範囲に重なる筆の番号（重複なし）
   const out = [], seen = new Set();
@@ -2439,7 +2439,7 @@ function renderParcelDlg() {   // 設定の窓の、筆の欄
   else if (!parcelEnabled()) t = "出さない設定（検索でも使わない）";
   else {
     const loadedE = [...parcelFiles.values()].filter(e => e.data), loaded = loadedE.length, anch = loadedE.reduce((n, e) => n + (e.data.anchored || 0), 0), shAll = loadedE.reduce((n, e) => n + (e.data.sheets || 0), 0), shAnch = loadedE.reduce((n, e) => n + (e.data.sheetsAnch || 0), 0);
-    t = (parcelIdx ? "目録 " + parcelIdx.files.length + " 地区・位置合わせの目印 " + parcelIdx.anchors.length + " 件" + (parcelIdx.anchorsKnown ? "" : "（目録に目印の欄が無い。古い控えかもしれない）") + (parcelIdx.anchorsSrc === "anchors.json" ? "" : "（anchors.json を読めないので、目録に写した分）") + "・読み込み済み " + loaded + " 地区（目印を使えたのは " + anch + " 件）" + (shAll ? "・図面 " + shAll + " 枚のうち、目印のある図面 " + shAnch + " 枚（目印の無い図面は、元のデータの位置のまま）" : "") : "地図を倍率 " + PARCEL_MIN_ZOOM + " 以上に寄せると、そのあたりの地区を読み込む") + (parcelStatus ? "。読み込みの問題: " + parcelStatus : "");
+    t = (parcelIdx ? "目録 " + parcelIdx.files.length + " 地区・位置合わせの目印 " + parcelIdx.anchors.length + " 件" + (parcelIdx.anchorsKnown ? "" : "（目録に目印の欄が無い。古い控えかもしれない）") + (parcelIdx.anchorsSrc === "anchors.json" ? "" : "（anchors.json を読めないので、目録に写した分）") + "・読み込み済み " + loaded + " 地区（目印を使えたのは " + anch + " 件）" + (shAll ? "・図面 " + shAll + " 枚のうち、目印のある図面 " + shAnch + " 枚（目印の無い図面は、元のデータの位置のまま。角度を保存していれば、その角度で回す）" : "") : "地図を倍率 " + PARCEL_MIN_ZOOM + " 以上に寄せると、そのあたりの地区を読み込む") + (parcelStatus ? "。読み込みの問題: " + parcelStatus : "");
   }
   msg.textContent = t + "\n位置は概略で、数十〜数百 m ずれることがある。番地の並び・枝番の確認用（家の位置の特定には使わない）。地番は土地の番号で、家屋の番号ではない" + (parcelIdx && parcelIdx.creditFull ? "\n" + parcelIdx.creditFull : "");
   renderAnchorList();
@@ -2478,6 +2478,10 @@ function rotationEdit(doc, all, sheet, f) {   // 角度を直した文書（元�
   return { ...doc, rotation: { all: allDeg, sheets } };
 }
 function degText(x) { return x > 0 ? "右 " + x + "°" : x < 0 ? "左 " + (-x) + "°" : "0°"; }   // 帯に出す角度
+function rotParts(rot, sheet, all) {   // 角度（parseRotation の形。null は 0）を、足す先の分 scope（all なら全図面、でなければ、その図面だけ）と、もう一方の分 other に分ける
+  const a = rot ? rot.all : 0, v = rot ? (rot.sheets.get(sheet) || 0) : 0;
+  return all ? { scope: a, other: v } : { scope: v, other: a };
+}
 function rotateFeat(f, la0, lo0, deg) {   // 筆（枠・代表点・範囲）を、図面の中心 (la0, lo0) のまわりに、右まわりに deg 度。メートルに直して回す（形は変えない）。元の位置 rlo / rla は変えない
   const t = deg * Math.PI / 180, cs = Math.cos(t), sn = Math.sin(t), kx = Math.cos(la0 * Math.PI / 180) * 111320, ky = 111320;
   const rot = (lo, la) => { const x = (lo - lo0) * kx, y = (la - la0) * ky; return [lo0 + (x * cs + y * sn) / kx, la0 + (-x * sn + y * cs) / ky]; };
@@ -2635,11 +2639,11 @@ function alignRender() {   // 画面の下の帯: 字は 1〜2 行だけ（ス�
     if (parcelLoading()) parts.push("読み込み中…");
     else if (!alignSets().length) parts.push("筆のデータなし（地図を動かす）");
   } else if (c) {
-    const f = align.fix.f, cur = parcelIdx ? parcelIdx.rotation : null;
+    const f = align.fix.f;
     parts.push(f.c + "　元から " + offsetText(f.rla, f.rlo, c.lat(), c.lng()));
     if (align.fix.ex) parts.push("目印から " + offsetText(align.fix.ex.lat, align.fix.ex.lng, c.lat(), c.lng()));
     if (f.s) {
-      const saved = cur ? (align.ra ? cur.all : (cur.sheets.get(f.s) || 0)) : 0;
+      const saved = rotParts(align.fix.d.rot, f.s, align.ra).scope;   // 画面の枠を作ったときの角度
       if (saved || align.rd) parts.push("角度 " + degText(saved) + (align.rd ? " → " + degText(normDeg(saved + align.rd)) : ""));
     }
   }
@@ -2775,8 +2779,14 @@ async function alignCommit() {   // 「決定」: 十字の下の位置を、そ
     const cfg = ghCfg();
     if (!cfg) throw new Error("トークンが未設定");
     if (cfg.r !== alignRepo) throw new Error("リポが変わった。やめて、やり直してほしい");   // 枠は、入れる前のリポのデータ
-    const rd = f.s ? me.rd : 0;   // 図面番号の無い筆は、回転しない
-    const next = await anchorsWrite(cfg, doc => { const x = anchorsDocSet(doc, a, y => alignLegacy(y, file, f, d)); return rd ? rotationEdit(x, me.ra, f.s, v => v + rd) : x; });
+    const rd = f.s ? me.rd : 0, base = rotParts(d.rot, f.s, me.ra), want = normDeg(base.scope + rd);   // 図面番号の無い筆は、回転しない。base: 枠を作ったとき（画面で見ていた）の角度
+    const next = await anchorsWrite(cfg, doc => {
+      const x = anchorsDocSet(doc, a, y => alignLegacy(y, file, f, d));
+      if (!f.s) return x;
+      const now = rotParts(parseRotation(doc.rotation), f.s, me.ra);   // 書く直前の、保存済みの角度
+      if (now.other !== base.other || (now.scope !== base.scope && now.scope !== want)) throw new Error("角度が変わっていた。選び直して");   // 別の端末・設定の窓で変わった: 見ていた角度と違うものを保存しない（すでに want なのは、前の保存が届いていた押し直し）
+      return rd && now.scope !== want ? rotationEdit(x, me.ra, f.s, () => want) : x;   // 足さずに、決まった値にする（押し直しでも二重にならない）
+    });
     parcelAnchorsChanged(next);
     if (align === me) {   // 位置合わせは続ける（次の図面へ進める）: 選び中に戻る。やめるときは「やめる」
       align = { phase: "pick", hit: null, step: me.step, rs: me.rs, ra: me.ra, busy: false, err: "" };   // 十字の下の筆は、地区が読み直されたあと（parcelRefresh → alignTick）に見つかる
@@ -2834,7 +2844,7 @@ async function rotationReset(all, sheet) {   // 設定の窓: 保存済みの角
 }
 async function anchorDelete(a) {
   if (anchorBusy) return;
-  if (!confirm("目印「" + alignLabelOf(a) + "」を消す？（その図面に、ほかの目印が無ければ、図面の筆は元のデータの位置に戻る。図面番号の無い筆データでは、近くの筆が戻る）")) return;
+  if (!confirm("目印「" + alignLabelOf(a) + "」を消す？（その図面に、ほかの目印が無ければ、図面の筆は元のデータの位置に戻る（保存した角度は、そのまま掛かる）。図面番号の無い筆データでは、近くの筆が戻る）")) return;
   const cfg = ghCfg();
   if (!cfg) { $("anchorMsg").textContent = "トークンが未設定"; return; }
   anchorBusy = true; $("anchorMsg").textContent = "消している…";
