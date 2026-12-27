@@ -2050,7 +2050,9 @@ const PARCEL_MIN_ZOOM = 17, PARCEL_LABEL_ZOOM = 18;
 const PARCEL_FILE_RE = /^[A-Za-z0-9_.-]+\.geojson$/;
 const PARCEL_CELL = 0.002;        // 枠を引くための格子の大きさ（度。約 200 m）
 const PARCEL_RETRY_MS = 60000;    // 読み込みに失敗したら、この間は引き直さない（地図を動かすたびに通信しない）
+// 距離の方式（図面番号 sheet の無い筆だけ。sheet のある筆は、同じ図面ぜんたいが同じだけ動く: sheetShiftAt）
 const PARCEL_ANCHOR_FLAT_M = 150, PARCEL_ANCHOR_FADE_M = 400, PARCEL_ANCHOR_MAX_M = 500, PARCEL_ANCHOR_BAND_K = 1.6;   // 目印の補正: 150 m 以内は目印と同じだけ動かし、400 m（動かす量が大きいときは、もっと遠く。最大 950 m）で 0 に（なめらかに）。動かす量が大きいと、減らす帯を広げる（帯の幅 ≥ 動かす量 × 1.6。滑らかな減り方の傾きは最大で 1.5 ÷ 帯の幅なので、動かす量が帯の幅の 2/3 を超えると、隣どうしの前後が入れ替わる）。目印の筆が、置いた点から 500 m を超えて離れていたら、その目印は使わない
+const PARCEL_SHEET_SOFT_M = 20;   // 同じ図面に目印が複数あるときの重み（1 ÷ (距離² + これ²)）の、なだらかさ（m）。目印のすぐそばで 0 割りにならず、近い目印を強く引き寄せるが、数 m の置き間違いで 1 つの筆だけ不自然に動くことも避ける
 const PARCEL_FETCH_MS = 60000;    // 1 ファイルの読み込み（通信と本文の受け取り）の時間切れ。返らない通信で待ち続けない
 const PARCEL_DB_MS = 3000;        // 控えの置き場（IndexedDB）が開かないまま返らないときは、控えなしで進む
 const PARCEL_MAX_PX = 12e6;       // canvas の画素数の上限（iOS は約 1,678 万画素まで。超えると何も描かれない）。超えるときは dpr を下げる
@@ -2182,7 +2184,16 @@ function anchorShiftAt(shifts, la, lo) {   // この点（筆の代表点）を�
   const k = sw > 1 ? 1 / sw : 1;
   return [dlo * k, dla * k];
 }
-function buildParcels(gj, anchors) {   // GeoJSON → { feats, grid, bbox, prefix }。枠は経緯度の並び（Float64Array）で持つ。形の違う筆は捨てる。anchors があれば、目印の近くの筆を平行に動かす（筆ごとに 1 つの量で、形は変えない）
+function sheetShiftAt(list, la, lo) {   // 同じ図面の目印（{ la, lo, dlo, dla }: 目印の筆の、元の位置と動かす量）から、この点を動かす量 [経度, 緯度]。1 つなら、図面のどこでも、その量。複数なら、近い目印ほど重い平均（重み = 1 ÷ (距離² + PARCEL_SHEET_SOFT_M²)）
+  if (list.length === 1) return [list[0].dlo, list[0].dla];
+  let sw = 0, dlo = 0, dla = 0;
+  for (const a of list) {
+    const d = metersBetween(la, lo, a.la, a.lo), w = 1 / (d * d + PARCEL_SHEET_SOFT_M * PARCEL_SHEET_SOFT_M);
+    sw += w; dlo += w * a.dlo; dla += w * a.dla;
+  }
+  return [dlo / sw, dla / sw];
+}
+function buildParcels(gj, anchors) {   // GeoJSON → { feats, grid, bbox, prefix, anchored, sheets, sheetsAnch, sheetAnch }。枠は経緯度の並び（Float64Array）で持つ。形の違う筆は捨てる。anchors があれば、筆を平行に動かす（筆ごとに 1 つの量で、形は変えない）: 図面番号のある筆は、同じ図面の目印だけで（目印のある図面は、図面ぜんたいが動く。目印の無い図面は動かない）、図面番号の無い筆は、従来どおり目印からの距離で
   if (!gj || !Array.isArray(gj.features)) throw new Error("筆のデータの形が違う");
   const feats = [], grid = new Map();
   let W = 180, S = 90, E = -180, N = -90;
@@ -2205,15 +2216,19 @@ function buildParcels(gj, anchors) {   // GeoJSON → { feats, grid, bbox, prefi
     feats.push({
       c: p.chiban, h: Number.isInteger(p.honban) ? p.honban : null, e: Number.isInteger(p.edaban) ? p.edaban : null,
       a: typeof p.area_name === "string" ? p.area_name : "", n: p.is_numeric_chiban !== false,
+      s: typeof p.sheet === "string" ? p.sheet : "",   // 図面番号（元の図の 1 枚。無いデータは ""。同じ図面の筆は、同じだけずれているので、目印は図面ごとに効かせる）
       lo, la, rlo: lo, rla: la,   // rlo / rla: データそのままの代表点（目印で動かす前。目印の登録で、元の位置からのずれを測るのに使う）
       rings, b: [w, s, e, n]
     });
   }
-  const shifts = anchorShifts(feats, anchors);
+  const shifts = anchorShifts(feats, anchors), bySheet = new Map(), fade = [], sheetIds = new Set();
+  for (const s of shifts) { if (s.f.s) { const l = bySheet.get(s.f.s); if (l) l.push(s); else bySheet.set(s.f.s, [s]); } else fade.push(s); }   // 目印を、筆の図面ごとに分ける（図面番号の無い筆の目印は、距離の方式のまま）
   for (let i = 0; i < feats.length; i++) {
     const f = feats[i];
-    if (shifts.length) {   // 筆の代表点（元の位置）で、動かす量を決め、枠・代表点・範囲を同じだけ動かす
-      const [dlo, dla] = anchorShiftAt(shifts, f.la, f.lo);
+    if (f.s) sheetIds.add(f.s);
+    const sh = f.s ? (bySheet.has(f.s) ? sheetShiftAt(bySheet.get(f.s), f.la, f.lo) : null) : (fade.length ? anchorShiftAt(fade, f.la, f.lo) : null);   // 図面のある筆は、別の図面の目印では動かない（隣の図面のずれ方は、あてにならない）
+    if (sh) {   // 筆の代表点（元の位置）で、動かす量を決め、枠・代表点・範囲を同じだけ動かす
+      const [dlo, dla] = sh;
       if (dlo || dla) {
         for (const r of f.rings) for (let k = 0; k < r.length; k += 2) { r[k] += dlo; r[k + 1] += dla; }
         f.lo += dlo; f.la += dla;
@@ -2231,7 +2246,7 @@ function buildParcels(gj, anchors) {   // GeoJSON → { feats, grid, bbox, prefi
   }
   const area = gj.metadata && typeof gj.metadata.area === "string" ? gj.metadata.area : "";
   const pm = area.match(/^(.*?)大字/);
-  return { feats, grid, bbox: [W, S, E, N], prefix: pm ? pm[1] : "", anchored: shifts.length };   // prefix: 検索結果の表示に付ける市・区の名前（データの metadata.area の、「大字」より前）。anchored: 使えた目印の数
+  return { feats, grid, bbox: [W, S, E, N], prefix: pm ? pm[1] : "", anchored: shifts.length, sheets: sheetIds.size, sheetsAnch: bySheet.size, sheetAnch: new Map([...bySheet].map(([k, v]) => [k, v.length])) };   // prefix: 検索結果の表示に付ける市・区の名前（データの metadata.area の、「大字」より前）。anchored: 使えた目印の数。sheets: 図面の数・sheetsAnch: そのうち目印のある図面の数・sheetAnch: 図面ごとの目印の数
 }
 function queryParcels(d, west, south, east, north) {   // 範囲に重なる筆の番号（重複なし）
   const out = [], seen = new Set();
@@ -2399,8 +2414,8 @@ function renderParcelDlg() {   // 設定の窓の、筆の欄
   if (!cfg) t = "トークンを保存すると使える（データは、同期と同じ非公開のリポから読む）";
   else if (!parcelEnabled()) t = "出さない設定（検索でも使わない）";
   else {
-    const loadedE = [...parcelFiles.values()].filter(e => e.data), loaded = loadedE.length, anch = loadedE.reduce((n, e) => n + (e.data.anchored || 0), 0);
-    t = (parcelIdx ? "目録 " + parcelIdx.files.length + " 地区・位置合わせの目印 " + parcelIdx.anchors.length + " 件" + (parcelIdx.anchorsKnown ? "" : "（目録に目印の欄が無い。古い控えかもしれない）") + (parcelIdx.anchorsSrc === "anchors.json" ? "" : "（anchors.json を読めないので、目録に写した分）") + "・読み込み済み " + loaded + " 地区（目印を使えたのは " + anch + " 件）" : "地図を倍率 " + PARCEL_MIN_ZOOM + " 以上に寄せると、そのあたりの地区を読み込む") + (parcelStatus ? "。読み込みの問題: " + parcelStatus : "");
+    const loadedE = [...parcelFiles.values()].filter(e => e.data), loaded = loadedE.length, anch = loadedE.reduce((n, e) => n + (e.data.anchored || 0), 0), shAll = loadedE.reduce((n, e) => n + (e.data.sheets || 0), 0), shAnch = loadedE.reduce((n, e) => n + (e.data.sheetsAnch || 0), 0);
+    t = (parcelIdx ? "目録 " + parcelIdx.files.length + " 地区・位置合わせの目印 " + parcelIdx.anchors.length + " 件" + (parcelIdx.anchorsKnown ? "" : "（目録に目印の欄が無い。古い控えかもしれない）") + (parcelIdx.anchorsSrc === "anchors.json" ? "" : "（anchors.json を読めないので、目録に写した分）") + "・読み込み済み " + loaded + " 地区（目印を使えたのは " + anch + " 件）" + (shAll ? "・図面 " + shAll + " 枚のうち、目印のある図面 " + shAnch + " 枚（目印の無い図面は、元のデータの位置のまま）" : "") : "地図を倍率 " + PARCEL_MIN_ZOOM + " 以上に寄せると、そのあたりの地区を読み込む") + (parcelStatus ? "。読み込みの問題: " + parcelStatus : "");
   }
   msg.textContent = t + "\n位置は概略で、数十〜数百 m ずれることがある。番地の並び・枝番の確認用（家の位置の特定には使わない）。地番は土地の番号で、家屋の番号ではない" + (parcelIdx && parcelIdx.creditFull ? "\n" + parcelIdx.creditFull : "");
   renderAnchorList();
@@ -2416,7 +2431,7 @@ $("parcelOn").onchange = () => {
   parcelRefresh();
 };
 // ---- parcel align: 位置合わせ（現地で、目印を足す・直す）（2026-12-27 本人の要望。DESIGN.md の同名の節） ----
-// 筆データの位置は、場所ごとにずれ方が違う。現地で確かめた筆を「目印」にすると、その近くの筆が平行に動いて合う（buildParcels）。その目印を、アプリの中で足す・直す・消す。
+// 筆データの位置は、図面（元の図の 1 枚）ごとにずれ方が違い、同じ図面の中ではほぼ同じ（実測: 同じ図面の中で中央値 9 m。隣の図面とは 100〜200 m 違う）。現地で確かめた筆を「目印」にすると、その図面の筆がまとめて平行に動いて合う（buildParcels。図面番号の無いデータは、近くの筆だけ）。その目印を、アプリの中で足す・直す・消す。
 // 使い方: 設定の「位置合わせ」→ 合わせたい筆の中に十字を置く →「この筆を合わせる」→ 筆の枠（青）が十字に付いてくる。地図を動かして、建物・道に枠を重ねる（矢印は 1 画素ずつ）→「決定」。
 // 決めた位置（そのときの十字の下）が、その筆の本当の位置。データ用リポの parcels/anchors.json に書く（pins.json と同じ、Contents API）。位置の表示は、元のデータの位置・登録済みの目印からのずれを m で出す。
 // 十字の下の経緯度が答え: 枠は画面に固定で、地図のほうが動く。画素の単位は、Google 地図と同じ（世界の幅 = 256 × 2^倍率 画素）
@@ -2562,11 +2577,13 @@ function alignRender() {   // 画面の下の帯: いまの筆・ずれ・ボタ
   const pick = align.phase === "pick", z = map.getZoom(), c = map.getCenter(), lines = [];
   if (pick) {
     lines.push(align.hit ? "十字の下の筆: " + alignLabelOf({ chiban: align.hit.f.c, area: align.hit.f.a }) + (alignExisting(align.hit.file, align.hit.f, align.hit.d) ? "（目印あり。登録した位置から直せる）" : "（目印なし）") : "十字を、合わせたい筆の中に置く（枠は倍率 " + PARCEL_MIN_ZOOM + " 以上で出る）");
+    if (align.hit && align.hit.f.s) lines.push("図面 " + align.hit.f.s + "（この図面の目印 " + ((align.hit.d.sheetAnch && align.hit.d.sheetAnch.get(align.hit.f.s)) || 0) + " 件）。決定すると、この図面の筆がまとめて動く");
   } else if (c) {
     const f = align.fix.f;
     lines.push("筆 " + alignLabelOf({ chiban: f.c, area: f.a }) + " の青い枠を、地図の建物・道に重ねる（地図を動かす。矢印は枠を動かす向き）");
     lines.push("元のデータの位置から  " + offsetText(f.rla, f.rlo, c.lat(), c.lng()));
     if (align.fix.ex) lines.push("登録済みの目印から  " + offsetText(align.fix.ex.lat, align.fix.ex.lng, c.lat(), c.lng()));
+    if (f.s) lines.push("決定すると、図面 " + f.s + " の " + align.fix.ns + " 筆が、まとめて動く（この図面の目印 " + ((align.fix.d.sheetAnch && align.fix.d.sheetAnch.get(f.s)) || 0) + " 件。複数あれば、近い目印に引かれる）");
     lines.push("1 画素 ≒ " + metersPerPx(c.lat(), z).toFixed(2) + " m（倍率 " + z + "）");
   }
   if (align.err) lines.push(align.err);
@@ -2618,7 +2635,7 @@ function alignExit() {
 function alignGoFit() {   // 「この筆を合わせる」: 十字の下の筆を選び、枠を十字に付ける（目印があれば、その位置から）
   if (!align || align.phase !== "pick" || !align.hit || align.busy) return;
   const { file, d, f } = align.hit, ex = alignExisting(file, f, d);
-  align = { phase: "fit", fix: { file, d, f, ex }, hit: null, step: align.step, busy: false, err: "", gz: null };
+  align = { phase: "fit", fix: { file, d, f, ex, ns: f.s ? d.feats.filter(x => x.s === f.s).length : 0 }, hit: null, step: align.step, busy: false, err: "", gz: null };   // ns: 同じ図面の筆の数（帯に出す）
   alignDrawHit();   // 選び中の青い枠を消す（合わせ中は、画面に固定の枠を使う）
   map.setCenter({ lat: ex ? ex.lat : f.la, lng: ex ? ex.lng : f.lo });
   alignRender();
@@ -2677,7 +2694,7 @@ function renderAnchorList() {   // 設定の窓: 登録済みの目印と、消�
 }
 async function anchorDelete(a) {
   if (anchorBusy) return;
-  if (!confirm("目印「" + alignLabelOf(a) + "」を消す？（その近くの筆は、元のデータの位置に戻る）")) return;
+  if (!confirm("目印「" + alignLabelOf(a) + "」を消す？（その図面に、ほかの目印が無ければ、図面の筆は元のデータの位置に戻る。図面番号の無い筆データでは、近くの筆が戻る）")) return;
   const cfg = ghCfg();
   if (!cfg) { $("anchorMsg").textContent = "トークンが未設定"; return; }
   anchorBusy = true; $("anchorMsg").textContent = "消している…";
