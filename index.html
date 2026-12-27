@@ -92,6 +92,18 @@
   #cross::before, #cross::after { content: ""; position: absolute; background: #d93025; box-shadow: 0 0 0 1px #fff; }
   #cross::before { left: 50%; top: 0; bottom: 0; width: 2px; transform: translateX(-50%); }
   #cross::after { top: 50%; left: 0; right: 0; height: 2px; transform: translateY(-50%); }
+  #ghost { position: fixed; z-index: 9; width: 0; height: 0; overflow: visible; pointer-events: none; }   /* 位置合わせの枠。十字（地図の中央）に筆の代表点を載せて、地図のほうを動かす */
+  #ghost[hidden] { display: none; }
+  #alignbar { position: fixed; left: 14px; right: 14px; bottom: calc(var(--barH, 60px) + 17px); z-index: 12; display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; border: 2px solid #1a73e8; border-radius: 12px; background: rgba(255,255,255,.97); box-shadow: 0 2px 8px rgba(0,0,0,.35); font-size: 14px; }
+  #alignbar[hidden] { display: none; }
+  #alignInfo { white-space: pre-line; font-size: 13px; line-height: 1.4; word-break: break-all; }
+  #alignbar .arow { display: flex; gap: 8px; align-items: center; }
+  #alignbar .arow[hidden], #alignbar button[hidden] { display: none; }
+  #alignbar button { flex: 1; min-width: 0; min-height: 44px; padding: 0 8px; font-size: 16px; font-weight: 700; touch-action: manipulation; }
+  #alignbar .nudge button { font-size: 20px; }
+  #alignbar .nudge #nudgeStep { flex: 1.3; font-size: 14px; }
+  #alignbar button.primary { color: #fff; background: #1a73e8; border-color: #1a73e8; }
+  #alignbar button:disabled { opacity: .45; }
   #syncBtn.busy { color: #888; }
   #syncBtn.ok { border-color: #2e7d32; }
   #syncBtn.err { color: #b3261e; border-color: #b3261e; }
@@ -142,6 +154,12 @@
 <div id="candDbg" hidden></div>
 <div id="toast" hidden role="status"></div>
 <div id="cross" hidden></div>
+<div id="ghost" hidden aria-hidden="true"><svg width="1" height="1" style="position:absolute;left:0;top:0;overflow:visible"><path id="ghostPath" fill="rgba(26,115,232,.10)" stroke="#1a73e8" stroke-width="2" stroke-linejoin="round" fill-rule="evenodd"></path><text id="ghostNo" x="8" y="-8" style="font:700 13px -apple-system,sans-serif;fill:#0b57d0;stroke:#fff;stroke-width:3px;paint-order:stroke"></text></svg></div>
+<div id="alignbar" hidden>
+  <div id="alignInfo"></div>
+  <div id="alignNudge" class="arow nudge" hidden><button id="nudgeL" type="button" title="枠を左へ">◀</button><button id="nudgeU" type="button" title="枠を上へ">▲</button><button id="nudgeD" type="button" title="枠を下へ">▼</button><button id="nudgeR" type="button" title="枠を右へ">▶</button><button id="nudgeStep" type="button" title="動かす幅を替える">1 画素</button></div>
+  <div class="arow"><button id="alignGo" type="button" class="primary" hidden>この筆を合わせる</button><button id="alignOk" type="button" class="primary" hidden>決定</button><button id="alignBack" type="button" hidden>選び直す</button><button id="alignCancel" type="button">やめる</button></div>
+</div>
 <div id="pickbar" hidden><span id="pickText"></span><button id="pickMove" type="button" title="動かす">移</button><button id="pickClose" type="button" title="選びを解く">✕</button><button id="pickOk" type="button" hidden>決定</button><button id="pickCancel" type="button" hidden>やめる</button></div>
 <div id="undo" hidden><span id="undoText"></span><button id="undoBtn" type="button">元に戻す</button></div>
 <div id="bar">
@@ -190,6 +208,9 @@
   <label>筆（土地の区画と地番）の枠と番号（非公開のデータ用リポの parcels/ から読む。トークンが要る。倍率 17 以上で出る。検索でも使う）</label>
   <label style="display:flex;align-items:center;gap:8px;margin-top:6px;font-weight:400"><input type="checkbox" id="parcelOn" style="width:auto;margin:0"> 地図に出す・検索で使う</label>
   <div id="parcelMsg" style="font-size:13px;color:#555;margin-top:6px;white-space:pre-line"></div>
+  <div class="row" style="margin-top:8px"><button id="alignBtn" type="button">位置合わせ（現地で目印を足す・直す）</button></div>
+  <div id="anchorList" style="font-size:13px;margin-top:6px"></div>
+  <div id="anchorMsg" style="font-size:13px;color:#555;margin-top:6px;white-space:pre-line"></div>
   <label>手動バックアップ</label>
   <div class="row" style="margin-top:0">
     <button id="exportBtn">書き出し</button>
@@ -580,7 +601,7 @@ function onPos(p) {
         icon: { path: google.maps.SymbolPath.CIRCLE, scale: 8, fillColor: "#1a73e8", fillOpacity: 1, strokeColor: "#fff", strokeWeight: 2 } });
       meCircle = new google.maps.Circle({ map, center: me, radius: me.acc, fillColor: "#1a73e8", fillOpacity: .12, strokeWeight: 0 });
       viewManual = false;
-      if (!moving) { map.setCenter(me); map.setZoom(18); }   // 移動モードの間は、地図を動かさない（十字を合わせた場所が変わるため）
+      if (!moving && !align) { map.setCenter(me); map.setZoom(18); }   // 移動モード・位置合わせの間は、地図を動かさない（十字を合わせた場所が変わるため）
     } else {
       meMarker.setPosition(me); meCircle.setCenter(me); meCircle.setRadius(me.acc);
     }
@@ -1139,7 +1160,7 @@ function selMarkerAt(px, py) {   // 地図の左上からの画面の座標が�
 // 文字をつかんで動かす操作はない（指で隠れる・地図を動かす操作と取り違える、ため）。文字の上からでも、地図は普通に動かせる。
 // 選べるのは、文字が出ている倍率（LABEL_MIN_ZOOM 以上）だけ。選んだ場所のオレンジの印の上は、選ばない。
 const DOUBLE_TAP_MS = 350;
-let lastLabelTap = null, picked = null, moving = null;   // picked: { id, m }（選んでいる訂正）、moving: { id }（移動モード）
+let lastLabelTap = null, picked = null, moving = null, align = null;   // picked: { id, m }（選んでいる訂正）、moving: { id }（移動モード）、align: 位置合わせの状態（parcel align の節。使っていないときは null）
 function labelsLive() {   // 文字が出ている倍率か
   const z = map && map.getZoom && map.getZoom();
   return typeof z === "number" && z >= LABEL_MIN_ZOOM;
@@ -1159,10 +1180,12 @@ function renderPickBar() {   // 画面の下の帯: 選んでいる訂正の名�
   $("pickCancel").hidden = !moving;
   $("pickbar").hidden = false;
 }
-function placeCross() {   // 十字を、地図の中央（getCenter と同じ点）に置く
+function placeCross() {   // 十字（と、位置合わせの枠）を、地図の中央（getCenter と同じ点）に置く
   const r = $("map").getBoundingClientRect();
-  $("cross").style.left = (r.left + r.width / 2) + "px";
-  $("cross").style.top = (r.top + r.height / 2) + "px";
+  for (const id of ["cross", "ghost"]) {
+    $(id).style.left = (r.left + r.width / 2) + "px";
+    $(id).style.top = (r.top + r.height / 2) + "px";
+  }
 }
 function showCross(on) { $("cross").hidden = !on; if (on) placeCross(); }
 function pickLabel(m) {
@@ -1200,11 +1223,11 @@ $("pickOk").onclick = commitMove;
 $("pickCancel").onclick = exitMove;
 $("pickClose").onclick = clearPick;
 function initPickUi() {   // setupLongPress から 1 回。地図の大きさが変わったら（向き・検索の一覧など）、十字を置き直す
-  window.addEventListener("resize", () => { if (moving) placeCross(); });
-  if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => { if (moving) placeCross(); }).observe($("map"));
+  window.addEventListener("resize", () => { if (moving || align) placeCross(); });
+  if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => { if (moving || align) placeCross(); }).observe($("map"));
 }
 function labelTapped(x, y) {   // attachTap から
-  if (moving) return;   // 移動中は、文字のタップで選び直さない
+  if (moving || align) return;   // 移動中・位置合わせの間は、文字のタップで選び直さない
   if (!labelsLive()) { lastLabelTap = null; if (picked) clearPick(); return; }   // 引いた地図（点だけ）では文字は選べない。選んでいたら解く
   if (onSelMarker(x, y)) { lastLabelTap = null; return; }
   const m = labelAt(x, y);
@@ -1228,7 +1251,7 @@ function setupLongPress() {
   const el = $("map");
   const pick = (cx, cy) => {
     if (!proj || Date.now() - lastPickAt < 1000) return;   // 長押しと contextmenu の二重発火を防ぐ
-    if (moving) return;   // 移動モードの間は、長押しで点を選ばない
+    if (moving || align) return;   // 移動モード・位置合わせの間は、長押しで点を選ばない
     if (labelsLive() && labelAt(cx, cy)) return;   // 保存した訂正の文字の上は、1 回タップで選ぶところ（長押しで点を選ばない）。引いた地図（点だけ）では、点の近くでも選べる
     const r = el.getBoundingClientRect();
     if (selMarkerAt(cx - r.left, cy - r.top)) return;   // 選んだ場所の印のまわりは、つかんで動かすところ。選び直しにしない
@@ -1470,27 +1493,83 @@ async function memoLookup(q, list, idx) {   // { kind: "exact" | "near", lot, ro
 function memoResult(p, pre) {   // 保存した訂正 1 つを、Google の検索結果と同じ形に。位置は自分で決めた点（ROOFTOP 扱い）。倍率 19 で寄る（筆の枠と番号が見える）。pre: 入れた文字の、番地より前（町名なしで保存した住所には、これを前に付けて、窓に出す・外の地図へコピーする住所にする）
   return { formatted_address: bareLot(p.address) ? (pre || "") + p.address : p.address, geometry: { location: { lat: () => p.lat, lng: () => p.lng }, location_type: "ROOFTOP" }, address_components: [], types: ["memo"], mapZoom: 19 };
 }
+// 保存した訂正の「住所」と「メモ」の文字で探す（2026-12-27 本人の要望: Google が上限でも探せるように。メモ・訂正住所も文字で）。入れた文字を空白で分け、全部が（住所とメモの合わせた文字に）含まれるものを出す。
+// 照合は、全角半角・大文字小文字・カタカナとひらがなの違い・空白を無視する。数字で始まる・終わる語は、その外側が数字でないところだけ（「12」が「123」に当たらない）。2 文字未満の入力は探さない（多すぎるため）。
+// 使いどころ: ① 「メモ」の文字がないと当たらないものが 1 つでもある（人名など。Google は知らない）ときは、Google の前に（当たったものを全部）。② 住所の文字だけで当たるもの（町名など）は、Google が答えなかったとき（上限・通信・見つからない）だけ。町名で地図を動かす使い方を邪魔しない。
+function foldText(s) { return normalizeForCopy(s).toLowerCase().replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60)); }
+function textHas(h, tok) {   // h に tok が入っているか（数字の境目つき）
+  const d0 = /\d/.test(tok[0]), d1 = /\d/.test(tok[tok.length - 1]);
+  for (let i = h.indexOf(tok); i >= 0; i = h.indexOf(tok, i + 1)) {
+    if (d0 && i > 0 && /\d/.test(h[i - 1])) continue;
+    const e = i + tok.length;
+    if (d1 && e < h.length && /\d/.test(h[e])) continue;
+    return true;
+  }
+  return false;
+}
+function memoText(q, list) {   // { rows: 当たった訂正（住所に当たるものが先、新しい順）, memo: そのうち「メモ」の文字がないと当たらないもの } か null
+  const toks = foldText(q).split(" ").filter(Boolean);
+  if (!toks.length || toks.join("").length < 2) return null;
+  const hit = [];
+  for (const p of list || []) {
+    if (!p || p.deleted || typeof p.lat !== "number" || typeof p.lng !== "number") continue;
+    const a = foldText(typeof p.address === "string" ? p.address : "").replace(/ /g, ""), m = foldText(typeof p.memo === "string" ? p.memo : "").replace(/ /g, "");
+    if (!a && !m) continue;
+    const h = a + " " + m;   // 住所とメモの間は空白: 語が両方にまたがって当たらない
+    if (!toks.every(t => textHas(h, t))) continue;
+    hit.push({ p, inAddr: toks.every(t => textHas(a, t)) });
+  }
+  if (!hit.length) return null;
+  hit.sort((x, y) => (y.inAddr - x.inAddr) || ((Date.parse(y.p.updatedAt) || 0) - (Date.parse(x.p.updatedAt) || 0)));
+  return { rows: hit.map(x => x.p), memo: hit.filter(x => !x.inAddr).map(x => x.p) };
+}
+function memoTextResult(p) {   // 文字で当たった訂正を、Google の検索結果と同じ形に。位置は自分で決めた点。一覧には、住所とメモを出す（listText）。住所の欄には、メモを混ぜない
+  return { formatted_address: typeof p.address === "string" ? p.address : "", listText: pickText(p).slice(0, 80), geometry: { location: { lat: () => p.lat, lng: () => p.lng }, location_type: "ROOFTOP" }, address_components: [], types: ["memo"], mapZoom: 19 };
+}
 const PARCEL_SEARCH_MS = 20000;   // 筆データでの検索を待つ上限。初めての地区の読み込みが長引いても、これまでの流れ（町の位置・-1 の探し直し）に戻る（読み込みは裏で続く）
 const raceTimeout = (p, ms) => { let tm; return Promise.race([p, new Promise(res => { tm = setTimeout(() => res(null), ms); })]).finally(() => clearTimeout(tm)); };
 $("searchForm").onsubmit = async e => {
   e.preventDefault();
   let q = $("q").value.trim();
   if (!q) return;
+  if (!map) { resultsMsg("地図が読み込まれていない（検索の答えは地図に出すので、地図が出てから）"); return; }   // 地図が無いと、メモ・筆・保存した文字の答えも出せない（showResult が map を動かす）
+  if (align) { align.err = "位置合わせの間は検索しない（決定かやめるを先に）"; alignRender(); return; }   // 帯の中に出す（トーストは帯の後ろに隠れる）
   const mySeq = ++searchSeq;
   $("q").blur();
-  if (!geocoder) { resultsMsg("地図が読み込まれていない"); return; }
-  let withTownNote = false;
+  let withTownNote = false, noTown = false;   // noTown: 番地だけで、現在地の町名が取れない（Google が上限・通信なしでも、保存した訂正の文字では探せる）
   if (isLotOnly(q)) {   // 番地の数字だけ: 現在地の町名を前に付けて探す（番地だけでは、どの町か決まらない）
     const town = currentTownPrefix();
-    if (!town) { resultsMsg("現在地の町名が取れていないので、番地だけでは探せない。町名から入れて"); return; }   // 番地だけの検索は当たらず、Google への問い合わせ（1 日 300 回）を使うだけになる
-    q = town + normalizeForCopy(q); withTownNote = true;
+    if (town) { q = town + normalizeForCopy(q); withTownNote = true; }
+    else noTown = true;   // 番地だけの検索は、どの町か決まらず当たらない（Google への問い合わせ（1 日 300 回）を使うだけになる）ので、番地の検索はしない。保存した訂正の文字では探す（下）
   }
-  const n = parentLotOf(q), tailF = lotTailFull(q), pTail = tailF && parcelEnabled() ? tailF : null;   // tailF: 番地で終わる入力（枝番つきも）。pTail: そのうち、筆データで探せるとき
-  let results = null, lotNote = "";
+  const n = parentLotOf(q), tailF = noTown ? null : lotTailFull(q), pTail = tailF && parcelEnabled() ? tailF : null;   // tailF: 番地で終わる入力（枝番つきも）。pTail: そのうち、筆データで探せるとき
+  let results = null, lotNote = "", listNote = "";
+  const tx = memoText(q, pins);   // 保存した訂正の住所・メモの文字に当たるもの（無ければ null）
   // 優先度（本人の指示 2026-12-27）: ① メモ（保存した訂正）→ ② 筆データ → ③ Google。上で見つかれば、下は使わない（Google の枠も使わない）
   // ただし「近い番地」は、同じ番地の確かな答えより後: メモの一致 → 筆の一致 → メモの近い番地 → 筆の近い番地 → Google（メモの「123-4」が、筆データにある「123」を隠さないように）
   const useMemo = mm => { results = mm.rows.map(p => memoResult(p, tailF.pre)); if (mm.kind === "near") lotNote = "「" + mm.lot + "」のメモは無かった。同じ番号の、保存したメモの住所を出している（入れた番地とは別の土地）"; };
   const useParcel = pr => { results = pr.rows.map(parcelResult); lotNote = pr.kind === "exact" ? "筆データ（概略）の位置。数十〜数百 m ずれることがある" : "「" + pr.lot + "」の筆は筆データに無かった。同じ番号の近い番地を出している（筆データ・概略の位置。数十〜数百 m ずれることがある）"; };
+  const textHead = total => "保存した訂正の住所・メモの文字に一致 " + total + " 件" + (total > 5 ? "（5 件まで）" : "");
+  const isLimit = err => !!err && (err.code === "OVER_QUERY_LIMIT" || err.code === "OVER_DAILY_LIMIT" || err.code === "REQUEST_DENIED");   // 回数の上限・キーの制限
+  const googleWhy = err => (isLimit(err) ? "Google が上限か制限で答えない（" : "Google に問い合わせられなかった（") + ((err && (err.code || err.message)) || "不明") + "）";
+  const useText = rows => { results = rows.map(memoTextResult); listNote = textHead(rows.length); };
+  const showList = (res, note, head) => {   // 答えの一覧（1 件ならそのまま地図へ）。note: 入れた番地についての断り書き（答えを選ぶときにも渡す）、head: 一覧の先頭に出すだけの説明
+    res = res.slice(0, 5);
+    if (res.length === 1) { if (head) showToast(head); showResult(res[0], q, note); return; }
+    const rows = res.map(r => {
+      const d = document.createElement("div");
+      d.textContent = r.listText || cleanAddr(r.formatted_address);
+      d.onclick = () => showResult(r, q, note);
+      return d;
+    });
+    if (note || head) { const h = document.createElement("div"); h.className = "none"; h.textContent = note || head; rows.unshift(h); }   // 一覧の先頭に断り書き（行を選ぶ前に分かるように）
+    $("results").replaceChildren(...rows);
+  };
+  const textFallback = why => {   // Google が答えなかった（上限・通信・見つからない）とき: 保存した訂正の住所・メモの文字で出す。出したら true
+    if (!tx || !tx.rows.length) return false;
+    showList(tx.rows.map(memoTextResult), "", why + "。" + textHead(tx.rows.length));
+    return true;
+  };
   let mm = null, pr = null;
   if (tailF) {
     resultsMsg(parcelEnabled() ? "メモと筆データで探している" : "メモで探している");   // 目録や筆データを待つ間、前の検索の一覧が残って押せることのないように
@@ -1505,9 +1584,15 @@ $("searchForm").onsubmit = async e => {
     if (mySeq !== searchSeq) return;
     if (pr && pr.rows.length && pr.kind === "exact") useParcel(pr);
   }
+  if (!results && tx && tx.memo.length) useText(tx.rows);   // 「メモ」の文字がないと当たらないものが 1 つでもあれば（人名など）: 当たったものを全部（住所に当たるものが先）、Google より先に。番地の確かな答え（上）には負ける
   if (!results && mm && mm.rows.length && mm.kind === "near") useMemo(mm);
   if (!results && pr && pr.rows.length) useParcel(pr);   // 筆の近い番地
+  if (!results && noTown) {   // 番地だけで町名が取れない: 番地では探せない。保存した訂正の文字では探す
+    if (!textFallback("現在地の町名が取れていないので、番地だけでは町を決められない")) resultsMsg("現在地の町名が取れていないので、番地だけでは探せない。町名から入れて");
+    return;
+  }
   if (!results) {   // ③ Google
+    if (!geocoder) { if (!textFallback("Google につながっていない")) resultsMsg("Google につながっていない（地図が読み込まれていない）。保存した訂正の文字にも、筆データにも見つからなかった"); return; }
     resultsMsg(withTownNote ? "検索中（現在地の町名を付けた）: " + q : "検索中");
     const req = { address: q, region: "jp", componentRestrictions: { country: "JP" } };
     const b = map.getBounds();
@@ -1517,7 +1602,10 @@ $("searchForm").onsubmit = async e => {
     } catch (err) {
       if (mySeq !== searchSeq) return;
       if (!n || !err || err.code !== "ZERO_RESULTS") {
-        resultsMsg(err && err.code === "ZERO_RESULTS" ? "見つからない" : "検索できない（" + ((err && (err.code || err.message)) || "不明") + "）");
+        const code = (err && (err.code || err.message)) || "不明", lim = isLimit(err);
+        if (err && err.code === "ZERO_RESULTS") { if (!textFallback("Google では見つからなかった")) resultsMsg("見つからない"); return; }
+        if (textFallback(googleWhy(err))) return;
+        resultsMsg("検索できない（" + code + "）" + (lim ? "。保存した訂正の文字にも、筆データにも見つからなかった" : ""));
         return;
       }
       results = [];   // 何も返らなかった。番地を探し直す（下）
@@ -1529,22 +1617,13 @@ $("searchForm").onsubmit = async e => {
       const alt = await branchResults(req, q, n);
       if (mySeq !== searchSeq) return;
       if (alt.list.length) { results = alt.list; lotNote = "「" + n + "」は見つからなかった。近い番地を出している（入れた番地とは別の土地）"; }
-      else if (alt.err && !(results && results.length)) { resultsMsg("検索できない（" + (alt.err.code || alt.err.message || "不明") + "）"); return; }
+      else if (alt.err && !(results && results.length)) { const ac = alt.err.code || alt.err.message || "不明"; if (!textFallback(googleWhy(alt.err))) resultsMsg("検索できない（" + ac + "）"); return; }
       else if (results && results.length) lotNote = alt.err ? "「" + n + "」の番地は調べられなかった（通信か上限）。出ているのは町の位置まで" : "「" + n + "」の番地までは見つからなかった。出ているのは町の位置まで";
     }
     if (!lotNote && tailF && tailF.lot.includes("-") && noLot && results && results.length) lotNote = "「" + tailF.lot + "」の番地までは見つからなかった。出ているのは町の位置まで";   // 枝番つきで探して、番地まで出なかった（枝番なしは、上の -1 の探し直しが断り書きを付ける）
   }
-  if (!results || !results.length) { resultsMsg("見つからない"); return; }   // reject ではなく空で返る場合の保険
-  results = results.slice(0, 5);
-  if (results.length === 1) { showResult(results[0], q, lotNote); return; }
-  const rows = results.map(r => {
-    const d = document.createElement("div");
-    d.textContent = cleanAddr(r.formatted_address);
-    d.onclick = () => showResult(r, q, lotNote);
-    return d;
-  });
-  if (lotNote) { const h = document.createElement("div"); h.className = "none"; h.textContent = lotNote; rows.unshift(h); }   // 一覧の先頭に断り書き（行を選ぶ前に分かるように）
-  $("results").replaceChildren(...rows);
+  if (!results || !results.length) { if (!textFallback("Google では見つからなかった")) resultsMsg("見つからない"); return; }   // reject ではなく空で返る場合の保険
+  showList(results, lotNote, listNote);
 };
 $("q").addEventListener("input", () => { if (!$("q").value) $("results").textContent = ""; });
 
@@ -1727,14 +1806,14 @@ function importPlan(local, list) {
   return { put, skipped };
 }
 class NetError extends Error {}
-function ghReq(cfg, method, body) {
+function ghReq(cfg, method, body, path = GH_PATH) {
   const headers = {
     Authorization: "Bearer " + cfg.t,
     Accept: "application/vnd.github+json",
     "X-GitHub-Api-Version": "2022-11-28"
   };
   if (body) headers["Content-Type"] = "application/json";
-  return fetch("https://api.github.com/repos/" + cfg.r + "/contents/" + GH_PATH, {
+  return fetch("https://api.github.com/repos/" + cfg.r + "/contents/" + path, {
     method, headers, cache: "no-store",   // 古い応答を使わない
     body: body ? JSON.stringify(body) : undefined
   }).catch(() => { throw new NetError("通信できない。つながったら自動で同期する"); });
@@ -1961,7 +2040,7 @@ function initBaseMap() {   // initMap から 1 回。既定は地理院（本人
 
 // ---- parcels: 筆（土地 1 筆ごとの境界と地番）の枠と番号を、地図に重ねる（2026-12-27。DESIGN.md の同名の節） ----
 // データ: 法務省「登記所備付地図データ」を加工した GeoJSON（地区ごと 1 ファイル）と、その目録 index.json。非公開のデータ用リポ（設定の「データ用リポ」）の parcels/ にあり、
-//   同期と同じトークンで GitHub Contents API から読む（読むだけ）。公開リポには置かない: 町名・区名が公開されるため。コードにも町名を書かず、地区の名前・範囲は目録から読む。
+//   同期と同じトークンで GitHub Contents API から読む（筆の geojson と目録は読むだけ。書くのは、位置合わせの目印 anchors.json だけ）。公開リポには置かない: 町名・区名が公開されるため。コードにも町名を書かず、地区の名前・範囲は目録から読む。
 // 位置は概略: 元の図は実世界の座標を持たず、道路・建物との照合で合わせたもの。数十〜数百 m ずれることがある。番地の並び・枝番の確認用で、家の位置の特定には使わない。画面に出典と注意を出す（目録の credit / credit_full）。
 // 読み込み: 地図の倍率が PARCEL_MIN_ZOOM 以上のとき、映っている範囲に重なる地区のファイルだけ（1 ファイル 1〜4 MB）。端末の IndexedDB に控えを置き、次からは ETag で「変わっていないか」だけ聞く（304 なら、本文は送られない）。
 //   通信できなければ控えを使う。控えてよいのは、Google や Yahoo の答えではなく、法務省のデータだから。
@@ -2011,7 +2090,7 @@ async function pcPut(key, val) {
     try { const tx = db.transaction("files", "readwrite"); tx.objectStore("files").put(val, key); tx.oncomplete = () => res(true); tx.onerror = tx.onabort = () => res(false); } catch (e) { res(false); }
   });
 }
-async function parcelText(cfg, name) {   // データ用リポの parcels/ の 1 ファイルの本文。控えがあれば、変わっていないかだけ聞く。PARCEL_FETCH_MS で打ち切る（控えがあれば控えを使う）
+async function parcelText(cfg, name, missingOk) {   // データ用リポの parcels/ の 1 ファイルの本文。控えがあれば、変わっていないかだけ聞く。PARCEL_FETCH_MS で打ち切る（控えがあれば控えを使う）。missingOk: ファイルが無い（404）ときは、失敗にせず null
   const key = cfg.r + "/" + name;   // 控えはリポごと（リポを替えたとき、前のリポの控えを使わない）
   const cached = await pcGet(key);
   const have = !!cached && typeof cached.text === "string";
@@ -2024,6 +2103,7 @@ async function parcelText(cfg, name) {   // データ用リポの parcels/ の 1
     try { res = await fetch("https://api.github.com/repos/" + cfg.r + "/contents/" + PARCEL_DIR + name, ac ? { headers, cache: "no-store", signal: ac.signal } : { headers, cache: "no-store" }); }
     catch (e) { if (have) return cached.text; throw new NetError("通信できない"); }
     if (res.status === 304 && have) return cached.text;
+    if (res.status === 404 && missingOk) return null;   // 無いことを、控えで隠さない（消された目印の一覧を使い続けない）
     if (!res.ok) { if (have) return cached.text; throw new Error(ghError(res)); }
     let text;
     try { text = await res.text(); }
@@ -2033,6 +2113,13 @@ async function parcelText(cfg, name) {   // データ用リポの parcels/ の 1
     if (etag) pcPut(key, { etag, text });   // 控えに入れられなくても、読めたものは使う
     return text;
   } finally { if (timer) clearTimeout(timer); }
+}
+function parseAnchorList(list) {   // 目印の並び: { file, chiban, area?, lat, lng }（筆 chiban の、実地で確かめた本当の位置）。形の違うものは捨てる
+  const anchors = [];
+  if (Array.isArray(list)) for (const a of list) {
+    if (a && typeof a.file === "string" && PARCEL_FILE_RE.test(a.file) && typeof a.chiban === "string" && a.chiban && Number.isFinite(a.lat) && Number.isFinite(a.lng) && Math.abs(a.lat) <= 90 && Math.abs(a.lng) <= 180) anchors.push({ file: a.file, chiban: a.chiban, area: typeof a.area === "string" ? a.area : "", lat: a.lat, lng: a.lng });
+  }
+  return anchors;
 }
 function parseParcelIndex(text) {   // 目録: { files: [{ file, count, bbox, areas }], credit, creditFull }。形の違うものは捨てる。1 件も無ければ null
   let j;
@@ -2044,11 +2131,8 @@ function parseParcelIndex(text) {   // 目録: { files: [{ file, count, bbox, ar
     files.push({ file: x.file, count: Number.isFinite(x.count) ? x.count : 0, bbox: x.bbox, areas: Array.isArray(x.areas) ? x.areas.filter(a => typeof a === "string") : [] });
   }
   if (!files.length) return null;
-  const anchors = [];
-  if (Array.isArray(j.anchors)) for (const a of j.anchors) {   // 目印: { file, chiban, area?, lat, lng }（筆 chiban の、実地で確かめた本当の位置）
-    if (a && typeof a.file === "string" && PARCEL_FILE_RE.test(a.file) && typeof a.chiban === "string" && a.chiban && Number.isFinite(a.lat) && Number.isFinite(a.lng) && Math.abs(a.lat) <= 90 && Math.abs(a.lng) <= 180) anchors.push({ file: a.file, chiban: a.chiban, area: typeof a.area === "string" ? a.area : "", lat: a.lat, lng: a.lng });
-  }
-  return { files, anchors, anchorsKnown: Array.isArray(j.anchors), credit: typeof j.credit === "string" ? j.credit : "", creditFull: typeof j.credit_full === "string" ? j.credit_full : "" };
+  const anchors = parseAnchorList(j.anchors);   // 目印（目録に写したもの。anchors.json が読めたら、そちらを使う: parcelIndex）
+  return { files, anchors, anchorsKnown: Array.isArray(j.anchors), anchorsSrc: "index.json", credit: typeof j.credit === "string" ? j.credit : "", creditFull: typeof j.credit_full === "string" ? j.credit_full : "" };
 }
 let parcelGen = 0;   // parcelReset のたびに増える。読み込み中だった古い呼び出しが、あとから結果を書き込まないように
 async function parcelIndex() {
@@ -2059,8 +2143,11 @@ async function parcelIndex() {
     parcelIdxP = (async () => {
       const cfg = ghCfg();
       if (!cfg) throw new Error("トークンが未設定");
-      const idx = parseParcelIndex(await parcelText(cfg, "index.json"));
+      const [it, at] = await Promise.all([parcelText(cfg, "index.json"), parcelText(cfg, "anchors.json", true).catch(() => null)]);   // 目印は anchors.json が本体（アプリが書く）。読めない・形が違うときは、目録に写した分を使う
+      const idx = parseParcelIndex(it);
       if (!idx) throw new Error("筆の目録を読めない");
+      const adoc = at ? anchorsDocParse(at) : null;
+      if (adoc) { idx.anchors = parseAnchorList(adoc.anchors); idx.anchorsKnown = true; idx.anchorsSrc = "anchors.json"; }
       if (gen === parcelGen) parcelIdx = idx;
       return idx;
     })().catch(e => { if (gen === parcelGen) { parcelIdxFail = Date.now(); parcelIdxErr = e.message || String(e); parcelStatus = parcelIdxErr; parcelIdxP = null; } throw e; });
@@ -2078,7 +2165,7 @@ function anchorShifts(feats, anchors) {   // 目印ごとの { 目印の筆の�
     }
     if (best && best.m <= PARCEL_ANCHOR_MAX_M && !used.has(best.f)) {   // 同じ筆を指す目印は 1 つだけ（重ねても効く範囲を広げない）
       used.add(best.f);
-      out.push({ lo: best.f.lo, la: best.f.la, dlo: a.lng - best.f.lo, dla: a.lat - best.f.la, end: PARCEL_ANCHOR_FLAT_M + Math.max(PARCEL_ANCHOR_FADE_M - PARCEL_ANCHOR_FLAT_M, PARCEL_ANCHOR_BAND_K * best.m) });   // end: 動かす量が 0 になる距離
+      out.push({ f: best.f, lo: best.f.lo, la: best.f.la, dlo: a.lng - best.f.lo, dla: a.lat - best.f.la, end: PARCEL_ANCHOR_FLAT_M + Math.max(PARCEL_ANCHOR_FADE_M - PARCEL_ANCHOR_FLAT_M, PARCEL_ANCHOR_BAND_K * best.m) });   // end: 動かす量が 0 になる距離
     }
   }
   return out;
@@ -2114,10 +2201,11 @@ function buildParcels(gj, anchors) {   // GeoJSON → { feats, grid, bbox, prefi
     for (const r of rings) for (let k = 0; k < r.length; k += 2) { if (r[k] < w) w = r[k]; if (r[k] > e) e = r[k]; if (r[k + 1] < s) s = r[k + 1]; if (r[k + 1] > n) n = r[k + 1]; }
     if (!rings.length && g.type === "Point" && Number.isFinite(g.coordinates[0]) && Number.isFinite(g.coordinates[1])) { w = e = g.coordinates[0]; s = n = g.coordinates[1]; }   // 小さすぎて潰れた筆は、代表点だけ
     if (!(w <= e && s <= n)) continue;
+    const lo = Number.isFinite(p.label_lon) ? p.label_lon : (w + e) / 2, la = Number.isFinite(p.label_lat) ? p.label_lat : (s + n) / 2;
     feats.push({
       c: p.chiban, h: Number.isInteger(p.honban) ? p.honban : null, e: Number.isInteger(p.edaban) ? p.edaban : null,
       a: typeof p.area_name === "string" ? p.area_name : "", n: p.is_numeric_chiban !== false,
-      lo: Number.isFinite(p.label_lon) ? p.label_lon : (w + e) / 2, la: Number.isFinite(p.label_lat) ? p.label_lat : (s + n) / 2,
+      lo, la, rlo: lo, rla: la,   // rlo / rla: データそのままの代表点（目印で動かす前。目印の登録で、元の位置からのずれを測るのに使う）
       rings, b: [w, s, e, n]
     });
   }
@@ -2169,7 +2257,7 @@ async function parcelData(file) {   // 1 地区のデータ（読み込み済み
     e.p = (async () => {
       const cfg = ghCfg();
       if (!cfg) throw new Error("トークンが未設定");
-      const idx = await parcelIndex();   // 目印は目録にある。目録が読めないときは、位置の合っていないデータを黙って使わず、失敗にする（引き直しは 1 分後）
+      const idx = await parcelIndex();   // 目印は anchors.json（読めないときだけ、目録の写し）にある。目録が読めないときは、位置の合っていないデータを黙って使わず、失敗にする（引き直しは 1 分後）
       const d = buildParcels(JSON.parse(await parcelText(cfg, file)), idx.anchors.filter(a => a.file === file));
       e.data = d;
       return d;
@@ -2264,6 +2352,7 @@ function renderParcelCanvas(ov) {   // 画面より半分ずつ広い範囲に�
   const toPx = (la, lo) => { const p = proj.fromLatLngToDivPixel(new google.maps.LatLng(la, lo)); return [p.x - left, p.y - top]; };
   let n = 0;
   for (const d of sets) n += drawParcels(ctx, d, queryParcels(d, west, south, east, north), toPx, { labels: z >= PARCEL_LABEL_ZOOM, zoom: z });
+  if (align && parcelIdx) drawAnchorMarks(ctx, toPx, parcelIdx.anchors);
   cv.style.display = n ? "" : "none";
   setParcelDrawn(n);
 }
@@ -2294,6 +2383,7 @@ async function parcelRefresh() {   // 地図が止まったとき・設定を変
   } catch (e) { if (seq === parcelSeq) parcelStatus = e.message || String(e); }   // 目録が読めない
   if (seq === parcelSeq) parcelOverlay.draw();
   renderParcelDlg();
+  if (align) alignTick();   // 位置合わせの間に読み込めた分で、十字の下の筆を探し直す
 }
 function parcelReset() {   // トークン・リポを替えた／解除したとき: 読み込み済みのもの・失敗の記録を捨てる（60 秒の引き直し待ちも解く）
   parcelGen++; parcelSeq++;
@@ -2310,9 +2400,10 @@ function renderParcelDlg() {   // 設定の窓の、筆の欄
   else if (!parcelEnabled()) t = "出さない設定（検索でも使わない）";
   else {
     const loadedE = [...parcelFiles.values()].filter(e => e.data), loaded = loadedE.length, anch = loadedE.reduce((n, e) => n + (e.data.anchored || 0), 0);
-    t = (parcelIdx ? "目録 " + parcelIdx.files.length + " 地区・位置合わせの目印 " + parcelIdx.anchors.length + " 件" + (parcelIdx.anchorsKnown ? "" : "（目録に目印の欄が無い。古い控えかもしれない）") + "・読み込み済み " + loaded + " 地区（目印を使えたのは " + anch + " 件）" : "地図を倍率 " + PARCEL_MIN_ZOOM + " 以上に寄せると、そのあたりの地区を読み込む") + (parcelStatus ? "。読み込みの問題: " + parcelStatus : "");
+    t = (parcelIdx ? "目録 " + parcelIdx.files.length + " 地区・位置合わせの目印 " + parcelIdx.anchors.length + " 件" + (parcelIdx.anchorsKnown ? "" : "（目録に目印の欄が無い。古い控えかもしれない）") + (parcelIdx.anchorsSrc === "anchors.json" ? "" : "（anchors.json を読めないので、目録に写した分）") + "・読み込み済み " + loaded + " 地区（目印を使えたのは " + anch + " 件）" : "地図を倍率 " + PARCEL_MIN_ZOOM + " 以上に寄せると、そのあたりの地区を読み込む") + (parcelStatus ? "。読み込みの問題: " + parcelStatus : "");
   }
   msg.textContent = t + "\n位置は概略で、数十〜数百 m ずれることがある。番地の並び・枝番の確認用（家の位置の特定には使わない）。地番は土地の番号で、家屋の番号ではない" + (parcelIdx && parcelIdx.creditFull ? "\n" + parcelIdx.creditFull : "");
+  renderAnchorList();
 }
 function initParcels() {   // initMap から 1 回
   parcelOverlay = new (parcelOverlayClass())();
@@ -2324,6 +2415,291 @@ $("parcelOn").onchange = () => {
   renderParcelDlg();
   parcelRefresh();
 };
+// ---- parcel align: 位置合わせ（現地で、目印を足す・直す）（2026-12-27 本人の要望。DESIGN.md の同名の節） ----
+// 筆データの位置は、場所ごとにずれ方が違う。現地で確かめた筆を「目印」にすると、その近くの筆が平行に動いて合う（buildParcels）。その目印を、アプリの中で足す・直す・消す。
+// 使い方: 設定の「位置合わせ」→ 合わせたい筆の中に十字を置く →「この筆を合わせる」→ 筆の枠（青）が十字に付いてくる。地図を動かして、建物・道に枠を重ねる（矢印は 1 画素ずつ）→「決定」。
+// 決めた位置（そのときの十字の下）が、その筆の本当の位置。データ用リポの parcels/anchors.json に書く（pins.json と同じ、Contents API）。位置の表示は、元のデータの位置・登録済みの目印からのずれを m で出す。
+// 十字の下の経緯度が答え: 枠は画面に固定で、地図のほうが動く。画素の単位は、Google 地図と同じ（世界の幅 = 256 × 2^倍率 画素）
+let alignL = [], alignRaf = 0, alignPoly = null, anchorBusy = false, alignRepo = "";   // align（状態の本体）は、移動モードの moving と並べて宣言してある
+const ALIGN_STEPS = [1, 4, 16];   // 矢印 1 回で動かす幅（画素）
+function mercPx(lat, lng, z) {   // 経緯度 → 世界の画素（x は東、y は南へ増える）
+  const sz = 256 * Math.pow(2, z), sn = Math.min(0.9999, Math.max(-0.9999, Math.sin(lat * Math.PI / 180)));
+  return [(lng / 360 + 0.5) * sz, (0.5 - Math.log((1 + sn) / (1 - sn)) / (4 * Math.PI)) * sz];
+}
+function mercLatLng(x, y, z) {   // 世界の画素 → [緯度, 経度]
+  const sz = 256 * Math.pow(2, z);
+  return [Math.atan(Math.sinh(Math.PI * (1 - 2 * y / sz))) * 180 / Math.PI, (x / sz - 0.5) * 360];
+}
+function metersPerPx(lat, z) { return 156543.03392 * Math.cos(lat * Math.PI / 180) / Math.pow(2, z); }
+function nudgeCenter(lat, lng, z, dx, dy) {   // 中心を、画面で (dx, dy) 画素（右・下が正）動かした先の [緯度, 経度]
+  const p = mercPx(lat, lng, z);
+  return mercLatLng(p[0] + dx, p[1] + dy, z);
+}
+function offsetText(la0, lo0, la1, lo1) {   // 「東 +12.3 m・北 −4.5 m（13.1 m）」: (la0, lo0) から (la1, lo1) へ
+  const e = (lo1 - lo0) * Math.cos((la0 + la1) / 2 * Math.PI / 180) * 111320, n = (la1 - la0) * 111320, sg = v => (v < 0 ? "−" : "+") + Math.abs(v).toFixed(1);
+  return "東 " + sg(e) + " m・北 " + sg(n) + " m（" + Math.hypot(e, n).toFixed(1) + " m）";
+}
+function ringHas(r, lo, la) {   // 点が、輪（[経度, 緯度, …] の並び）の中か
+  let inside = false;
+  for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
+    const xi = r[i], yi = r[i + 1], xj = r[j], yj = r[j + 1];
+    if ((yi > la) !== (yj > la) && lo < (xj - xi) * (la - yi) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+function parcelAt(sets, lat, lng) {   // 点を含む、番号のある筆（sets: [{ file, d }]）。重なるときは枠の小さいほう。{ file, d, f } か null
+  let best = null;
+  for (const st of sets) {
+    const cell = st.d.grid.get(Math.floor(lng / PARCEL_CELL) + "," + Math.floor(lat / PARCEL_CELL));
+    if (!cell) continue;
+    for (const i of cell) {
+      const f = st.d.feats[i];
+      if (!f.n || lng < f.b[0] || lng > f.b[2] || lat < f.b[1] || lat > f.b[3]) continue;
+      if (!f.rings.some(r => ringHas(r, lng, lat))) continue;
+      const size = (f.b[2] - f.b[0]) * (f.b[3] - f.b[1]);
+      if (!best || size < best.size) best = { file: st.file, d: st.d, f, size };
+    }
+  }
+  return best ? { file: best.file, d: best.d, f: best.f } : null;
+}
+function ghostPath(f, z) {   // 筆の枠を、代表点を原点にした画素の道（SVG の d）で
+  const o = mercPx(f.la, f.lo, z), out = [];
+  for (const r of f.rings) {
+    for (let k = 0; k < r.length; k += 2) { const p = mercPx(r[k + 1], r[k], z); out.push((k ? "L" : "M") + (p[0] - o[0]).toFixed(1) + " " + (p[1] - o[1]).toFixed(1)); }
+    out.push("Z");
+  }
+  return out.join("");
+}
+function anchorKey(a) { return a.file + "|" + a.chiban + "|" + (a.area || ""); }
+function anchorsDocParse(text) {   // anchors.json の本文 → 書き換え用の文書（note・メモなど、知らない欄も残す）。形が違えば null
+  let j;
+  try { j = JSON.parse(text); } catch (e) { return null; }
+  return j && typeof j === "object" && !Array.isArray(j) && Array.isArray(j.anchors) ? j : null;
+}
+function anchorsDocSet(doc, a, isSame) {   // 同じ筆（file・chiban・area が同じ。isSame(x) が true の、area の無い目印も）の目印の位置を差し替える（メモなど、位置以外の欄は残す）。無ければ足す。同じ筆の重複は 1 つにする。元の文書は変えない
+  const k = anchorKey(a), list = [];
+  let done = false;
+  for (const x of doc.anchors) {
+    const viaKey = x && typeof x === "object" && anchorKey(x) === k, viaLegacy = !viaKey && !!isSame && isSame(x);
+    if (viaKey || viaLegacy) {
+      if (done) continue;
+      list.push(viaLegacy ? { ...x, area: a.area, lat: a.lat, lng: a.lng } : { ...x, lat: a.lat, lng: a.lng });   // area の無かった目印は、area を入れて、これからは同じ筆と分かるように
+      done = true;
+    } else list.push(x);
+  }
+  if (!done) list.push({ file: a.file, chiban: a.chiban, area: a.area, lat: a.lat, lng: a.lng, memo: a.memo || "" });
+  return { ...doc, anchors: list };
+}
+function anchorsDocDel(doc, k) { return { ...doc, anchors: doc.anchors.filter(x => !(x && typeof x === "object" && anchorKey(x) === k)) }; }
+async function anchorsWrite(cfg, mutate) {   // anchors.json を読み直して、mutate(文書) の結果を書く（書いた文書を返す）。読んでから書くまでに誰かが更新したら（409）、読み直してやり直す
+  const path = PARCEL_DIR + "anchors.json";
+  for (let i = 0; i < 3; i++) {
+    const res = await ghReq(cfg, "GET", undefined, path);
+    let doc = { anchors: [] }, sha;
+    if (res.ok) {
+      const j = await res.json();
+      if (j.encoding !== "base64") throw new Error("anchors.json を読めない");
+      sha = j.sha;
+      doc = anchorsDocParse(b64ToText(j.content));
+      if (!doc) throw new Error("anchors.json の形が違う（手で直してほしい）");
+    } else if (res.status !== 404) throw new Error(ghError(res));
+    const next = mutate(doc);
+    const put = await ghReq(cfg, "PUT", { message: "Update parcel anchors", content: textToB64(JSON.stringify(next, null, 2) + "\n"), ...(sha ? { sha } : {}) }, path);
+    if (put.ok) return next;
+    if (put.status === 409 || (put.status === 422 && !sha)) continue;
+    throw new Error(ghError(put));
+  }
+  throw new Error("書き込みが競合し続けた。もう一度試してほしい");
+}
+function parcelAnchorsChanged(doc) {   // 書いた目印を、すぐ地図に反映する: 読み込み済みの地区を捨てて、新しい目印で作り直させる
+  if (parcelIdx) { parcelIdx = { ...parcelIdx, anchors: parseAnchorList(doc.anchors), anchorsKnown: true, anchorsSrc: "anchors.json" }; parcelFiles.clear(); parcelSeq++; }
+  else parcelReset();
+}
+function localDate(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }   // 端末の日付（toISOString は UTC で、日本の 9 時前は前の日になる）
+function alignLabelOf(a) { return a.chiban + (a.area ? "（" + a.area + "）" : ""); }
+function alignRaw(d) { return d.feats.map(x => ({ c: x.c, a: x.a, n: x.n, lo: x.rlo, la: x.rla, src: x })); }   // 読み込むとき（buildParcels）と同じ見方の、元の位置の筆
+function alignLegacy(x, file, f, d) {   // area の無い目印（README では area は任意）が、この筆に当たるか。読み込むときの anchorShifts と同じ決め方（同じ番号のうち、目印の点に一番近い筆）
+  if (!x || typeof x !== "object" || x.file !== file || x.chiban !== f.c || x.area) return false;
+  const p = parseAnchorList([x])[0];
+  if (!p || !d) return false;
+  const sh = anchorShifts(alignRaw(d), [p]);
+  return sh.length === 1 && sh[0].f.src === f;
+}
+function alignExisting(file, f, d) {   // その筆の、登録済みの目印（無ければ undefined）
+  if (!parcelIdx) return undefined;
+  const k = anchorKey({ file, chiban: f.c, area: f.a });
+  return parcelIdx.anchors.find(a => anchorKey(a) === k) || parcelIdx.anchors.find(a => alignLegacy(a, file, f, d));
+}
+function alignSets() { const out = []; for (const [file, e] of parcelFiles) if (e.data) out.push({ file, d: e.data }); return out; }
+function drawAnchorMarks(ctx, toPx, list) {   // 位置合わせの間だけ: 登録済みの目印（青いひし形と番号）
+  ctx.font = PARCEL_FONT; ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
+  for (const a of list) {
+    const q = toPx(a.lat, a.lng);
+    ctx.beginPath(); ctx.moveTo(q[0], q[1] - 6); ctx.lineTo(q[0] + 6, q[1]); ctx.lineTo(q[0], q[1] + 6); ctx.lineTo(q[0] - 6, q[1]); ctx.closePath();
+    ctx.fillStyle = "#1a73e8"; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = "#fff"; ctx.stroke();
+    ctx.lineWidth = 3; ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.strokeText(a.chiban, q[0] + 9, q[1]);
+    ctx.fillStyle = "#0b57d0"; ctx.fillText(a.chiban, q[0] + 9, q[1]);
+  }
+}
+function alignDrawHit() {   // 選び中: 十字の下の筆の枠を、地図の上に青で（筆の選び直しのたびに）
+  if (alignPoly) { alignPoly.setMap(null); alignPoly = null; }
+  const h = align && align.phase === "pick" && align.hit;
+  if (!h || !map) return;
+  alignPoly = new google.maps.Polygon({
+    map, clickable: false, strokeColor: "#1a73e8", strokeWeight: 3, fillColor: "#1a73e8", fillOpacity: 0.12, zIndex: 5,
+    paths: h.f.rings.map(r => Array.from({ length: r.length / 2 }, (_, i) => ({ lat: r[2 * i + 1], lng: r[2 * i] })))
+  });
+}
+function alignGhost() {   // 合わせ中: 筆の枠（画面に固定。原点 = 十字）。倍率が変わったときだけ道を作り直す
+  const g = $("ghost"), z = map && map.getZoom();
+  if (!align || align.phase !== "fit" || typeof z !== "number") { g.hidden = true; return; }
+  if (align.gz !== z) { $("ghostPath").setAttribute("d", ghostPath(align.fix.f, z)); $("ghostNo").textContent = align.fix.f.c; align.gz = z; }
+  g.hidden = false;
+}
+function alignRender() {   // 画面の下の帯: いまの筆・ずれ・ボタン
+  const bar = $("alignbar");
+  if (!align || !map) { bar.hidden = true; $("ghost").hidden = true; return; }
+  const pick = align.phase === "pick", z = map.getZoom(), c = map.getCenter(), lines = [];
+  if (pick) {
+    lines.push(align.hit ? "十字の下の筆: " + alignLabelOf({ chiban: align.hit.f.c, area: align.hit.f.a }) + (alignExisting(align.hit.file, align.hit.f, align.hit.d) ? "（目印あり。登録した位置から直せる）" : "（目印なし）") : "十字を、合わせたい筆の中に置く（枠は倍率 " + PARCEL_MIN_ZOOM + " 以上で出る）");
+  } else if (c) {
+    const f = align.fix.f;
+    lines.push("筆 " + alignLabelOf({ chiban: f.c, area: f.a }) + " の青い枠を、地図の建物・道に重ねる（地図を動かす。矢印は枠を動かす向き）");
+    lines.push("元のデータの位置から  " + offsetText(f.rla, f.rlo, c.lat(), c.lng()));
+    if (align.fix.ex) lines.push("登録済みの目印から  " + offsetText(align.fix.ex.lat, align.fix.ex.lng, c.lat(), c.lng()));
+    lines.push("1 画素 ≒ " + metersPerPx(c.lat(), z).toFixed(2) + " m（倍率 " + z + "）");
+  }
+  if (align.err) lines.push(align.err);
+  $("alignInfo").textContent = lines.join("\n");
+  $("alignNudge").hidden = pick;
+  $("alignGo").hidden = !pick; $("alignOk").hidden = pick; $("alignBack").hidden = pick;
+  $("alignGo").disabled = !align.hit || align.busy;
+  $("alignOk").disabled = align.busy; $("alignBack").disabled = align.busy; $("alignCancel").disabled = align.busy;
+  $("nudgeStep").textContent = ALIGN_STEPS[align.step] + " 画素";
+  bar.hidden = false;
+  alignGhost();
+}
+function alignTick() {   // 地図が動いた・読み込めた: 選び中なら十字の下の筆を探し直し、帯を描き直す
+  if (!align || !map) return;
+  if (align.phase === "pick") {
+    const c = map.getCenter(), h = c ? parcelAt(alignSets(), c.lat(), c.lng()) : null;
+    if ((h ? h.f : null) !== (align.hit ? align.hit.f : null)) { align.hit = h; alignDrawHit(); }
+  }
+  alignRender();
+}
+function alignSoon() { if (alignRaf) return; alignRaf = requestAnimationFrame(() => { alignRaf = 0; alignTick(); }); }
+function alignEnter() {
+  if (align || !map) return;
+  if (moving) { showToast("場所を動かしている間は、位置合わせできない"); return; }
+  const cfg = ghCfg();
+  if (!cfg) { showToast("トークンを保存すると使える"); return; }
+  alignRepo = cfg.r;
+  if (!parcelEnabled()) { showToast("筆を出さない設定になっている。設定で「地図に出す」を入れてから"); return; }
+  clearPick(); if (sel) clearSel();
+  searchSeq++; $("results").textContent = "";
+  align = { phase: "pick", hit: null, step: 0, busy: false, err: "" };
+  if (map.getZoom() < PARCEL_LABEL_ZOOM) map.setZoom(19);   // 枠と番号が見える倍率で
+  showCross(true);
+  alignL = [map.addListener("center_changed", alignSoon), map.addListener("zoom_changed", alignSoon)];
+  if (parcelOverlay) parcelOverlay.draw();   // 目印のひし形を出す
+  parcelRefresh();
+  alignTick();
+}
+function alignExit() {
+  for (const l of alignL) l.remove();
+  alignL = [];
+  if (alignRaf) { cancelAnimationFrame(alignRaf); alignRaf = 0; }
+  align = null;
+  alignDrawHit();
+  showCross(false);
+  alignRender();
+  if (parcelOverlay) parcelOverlay.draw();
+}
+function alignGoFit() {   // 「この筆を合わせる」: 十字の下の筆を選び、枠を十字に付ける（目印があれば、その位置から）
+  if (!align || align.phase !== "pick" || !align.hit || align.busy) return;
+  const { file, d, f } = align.hit, ex = alignExisting(file, f, d);
+  align = { phase: "fit", fix: { file, d, f, ex }, hit: null, step: align.step, busy: false, err: "", gz: null };
+  alignDrawHit();   // 選び中の青い枠を消す（合わせ中は、画面に固定の枠を使う）
+  map.setCenter({ lat: ex ? ex.lat : f.la, lng: ex ? ex.lng : f.lo });
+  alignRender();
+}
+function alignBack() {   // 「選び直す」
+  if (!align || align.phase !== "fit" || align.busy) return;
+  align = { phase: "pick", hit: null, step: align.step, busy: false, err: "" };
+  alignTick();
+}
+function alignNudge(dx, dy) {   // 矢印: 枠を、地図の上で (dx, dy) 向きに 1 歩（= 十字の下の点を、同じ向きに動かす）
+  if (!align || align.phase !== "fit" || align.busy) return;
+  const px = ALIGN_STEPS[align.step], c = map.getCenter(), z = map.getZoom();
+  if (!c || typeof z !== "number") return;
+  const p = nudgeCenter(c.lat(), c.lng(), z, dx * px, dy * px);
+  map.setCenter({ lat: p[0], lng: p[1] });
+}
+async function alignCommit() {   // 「決定」: 十字の下の位置を、その筆の目印として anchors.json に書く
+  if (!align || align.phase !== "fit" || align.busy) return;
+  const me = align, c = map.getCenter(), { file, d, f } = me.fix;
+  if (!c) return;
+  const a = { file, chiban: f.c, area: f.a, lat: Math.round(c.lat() * 1e8) / 1e8, lng: Math.round(c.lng() * 1e8) / 1e8, memo: "アプリで登録 " + localDate(new Date()) };
+  const m = metersBetween(f.rla, f.rlo, a.lat, a.lng);   // 元のデータの位置から
+  const sh = anchorShifts(alignRaw(d), [a]);   // 読み込むとき（buildParcels）と同じ見方で、この目印がこの筆に当たるか
+  if (m > PARCEL_ANCHOR_MAX_M) { me.err = "元のデータの位置から " + Math.round(m) + " m 離れている（" + PARCEL_ANCHOR_MAX_M + " m まで）。使えない"; alignRender(); return; }
+  if (sh.length !== 1 || sh[0].f.src !== f) { me.err = "同じ番号の別の筆のほうが近いので、この目印は別の筆に当たってしまう。使えない"; alignRender(); return; }
+  me.busy = true; me.err = ""; alignRender();
+  try {
+    const cfg = ghCfg();
+    if (!cfg) throw new Error("トークンが未設定");
+    if (cfg.r !== alignRepo) throw new Error("リポが変わった。やめて、やり直してほしい");   // 枠は、入れる前のリポのデータ
+    const next = await anchorsWrite(cfg, doc => anchorsDocSet(doc, a, x => alignLegacy(x, file, f, d)));
+    parcelAnchorsChanged(next);
+    if (align === me) alignExit();
+    showToast("目印を登録した: " + a.chiban + "（元のデータの位置から " + offsetText(f.rla, f.rlo, a.lat, a.lng) + "）");
+    parcelRefresh();
+  } catch (e) {
+    if (align === me) { me.busy = false; me.err = "保存できなかった: " + anchorErr(e); alignRender(); }
+  }
+}
+function anchorErr(e) { return e instanceof NetError ? "通信できない（目印は自動では送り直さない。つながってから、もう一度）" : (e.message || String(e)); }
+function renderAnchorList() {   // 設定の窓: 登録済みの目印と、消すボタン
+  const box = $("anchorList");
+  if (!box) return;
+  box.textContent = "";
+  if (!parcelEnabled() || !parcelIdx) return;
+  for (const a of parcelIdx.anchors) {
+    const row = document.createElement("div"), t = document.createElement("span"), b = document.createElement("button");
+    row.style.cssText = "display:flex;align-items:center;gap:8px;margin-top:4px";
+    t.style.cssText = "flex:1;min-width:0;word-break:break-all";
+    t.textContent = "目印 " + alignLabelOf(a);
+    b.type = "button"; b.textContent = "消す"; b.className = "danger"; b.style.cssText = "padding:4px 10px;font-size:13px";
+    b.onclick = () => anchorDelete(a);
+    row.append(t, b);
+    box.append(row);
+  }
+}
+async function anchorDelete(a) {
+  if (anchorBusy) return;
+  if (!confirm("目印「" + alignLabelOf(a) + "」を消す？（その近くの筆は、元のデータの位置に戻る）")) return;
+  const cfg = ghCfg();
+  if (!cfg) { $("anchorMsg").textContent = "トークンが未設定"; return; }
+  anchorBusy = true; $("anchorMsg").textContent = "消している…";
+  try {
+    const next = await anchorsWrite(cfg, doc => anchorsDocDel(doc, anchorKey(a)));
+    parcelAnchorsChanged(next);
+    $("anchorMsg").textContent = "消した: " + alignLabelOf(a);
+    parcelRefresh();
+  } catch (e) { $("anchorMsg").textContent = "消せなかった: " + anchorErr(e); }
+  finally { anchorBusy = false; renderParcelDlg(); }
+}
+$("alignBtn").onclick = () => { $("syncDlg").close(); alignEnter(); };
+$("alignGo").onclick = alignGoFit;
+$("alignOk").onclick = alignCommit;
+$("alignBack").onclick = alignBack;
+$("alignCancel").onclick = alignExit;
+$("nudgeL").onclick = () => alignNudge(-1, 0);
+$("nudgeR").onclick = () => alignNudge(1, 0);
+$("nudgeU").onclick = () => alignNudge(0, -1);
+$("nudgeD").onclick = () => alignNudge(0, 1);
+$("nudgeStep").onclick = () => { if (align) { align.step = (align.step + 1) % ALIGN_STEPS.length; alignRender(); } };
+// ---- end parcel align ----
 // ---- end parcels ----
 
 
