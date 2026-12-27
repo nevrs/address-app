@@ -106,7 +106,7 @@
   #alignbar .nudge button { font-size: 20px; padding: 0 2px; }
   #alignbar #alignGo, #alignbar #alignOk { flex: 2; }
   #alignbar #alignGoogle { flex: 1.3; }
-  #alignbar #alignNext, #alignbar #alignGoogle { font-size: 15px; }
+  #alignbar #alignNext, #alignbar #alignGoogle { font-size: 15px; padding: 0 2px; white-space: nowrap; }
   #alignTop #alignCancel { flex: none; min-height: 40px; padding: 0 14px; font-size: 15px; }
   #alignTop .set button { min-height: 38px; font-size: 14px; }
   #alignbar button.primary { color: #fff; background: #1a73e8; border-color: #1a73e8; }
@@ -2692,7 +2692,7 @@ function alignRender() {   // 画面の下の帯: 字は 1〜2 行だけ（ス�
   $("alignInfo").textContent = parts.join("　");
   $("alignNudge").hidden = pick; $("alignSet").hidden = pick;
   $("alignNext").hidden = !pick; $("alignGoogle").hidden = !pick; $("alignGo").hidden = !pick; $("alignOk").hidden = pick; $("alignBack").hidden = pick;
-  $("alignNext").disabled = align.busy || parcelLoading() || !alignSets().length;
+  $("alignNext").disabled = align.busy || !!align.asking || parcelLoading() || !alignSets().length;
   $("alignGoogle").disabled = align.busy || !!align.asking || !map;
   $("alignGo").disabled = !align.hit || align.busy;
   $("alignOk").disabled = align.busy; $("alignBack").disabled = align.busy; $("alignCancel").disabled = align.busy;
@@ -2785,7 +2785,7 @@ function alignNextPick(c) {   // 読み込み済みの地区で、目印のな�
   return null;
 }
 function alignNext() {   // 「次の目印のない図面へ」: 地図の中心に近い、目印のない図面の、中心あたりの筆へ十字を持っていく。行った図面は飛ばす（全部行ったら、最初から）
-  if (!align || align.phase !== "pick" || align.busy || !map || parcelLoading() || !alignSets().length) return;   // 地区を読み込んでいる最中・まだ無いあいだは押せない（読み込めた分だけで数えて、行った図面の記憶を消したり、「無い」と誤って断らないため）
+  if (!align || align.phase !== "pick" || align.busy || align.asking || !map || parcelLoading() || !alignSets().length) return;   // Google に聞いている最中（答えが戻ると地図を引き戻す）・地区を読み込んでいる最中・まだ無いあいだは押せない（読み込めた分だけで数えて、行った図面の記憶を消したり、「無い」と誤って断らないため）
   const c = map.getCenter();
   if (!c) return;
   let r = alignNextPick(c);
@@ -2797,6 +2797,9 @@ function alignNext() {   // 「次の目印のない図面へ」: 地図の中�
   if (map.getZoom() < PARCEL_LABEL_ZOOM) map.setZoom(PARCEL_LABEL_ZOOM + 1);
 }
 const ALIGN_GOOGLE_TRIES = 4;   // 「Google照合」で、筆データに当たるまで試す答えの数（番地で終わる答えだけ数える）
+const ALIGN_GOOGLE_MS = 15000;   // Google の答えを待つ上限。返らないままだと、［Google照合］が押せないままになる
+const ALIGN_GOOGLE_MOVED_M = 30;   // 聞いたあとに、十字がこれより動いていたら（地図を動かした）、答えは使わない
+function alignMoved(q) { const c = map && map.getCenter(); return !c || metersBetween(c.lat(), c.lng(), q.lat, q.lng) > ALIGN_GOOGLE_MOVED_M; }
 function alignAskEnd(me, msg) { me.asking = false; if (align === me) { me.err = msg; alignRender(); } }   // 聞き終わり。やめた・次へ進んだあと（align が別物）は、何も出さない
 async function alignGoogleMatch() {   // 選び中の「Google照合」: 十字の位置（本物の場所に置く）の住所を Google に聞き、同じ番地の筆（筆データ。位置はずれていてよい）へ地図を移して、選べるようにする。移すのは、十字から 500 m 以内の筆だけ（目印にできる範囲）
   if (!align || align.phase !== "pick" || align.busy || align.asking || !map) return;
@@ -2805,11 +2808,12 @@ async function alignGoogleMatch() {   // 選び中の「Google照合」: 十字�
   const q = { lat: c.lat(), lng: c.lng() };
   me.asking = true; me.err = "Google に聞いている…"; alignRender();
   let addrs;
-  try { addrs = await googleAddressesAt(q.lat, q.lng); }
+  try { addrs = await raceTimeout(googleAddressesAt(q.lat, q.lng), ALIGN_GOOGLE_MS); }
   catch (e) { alignAskEnd(me, e && e.code === "OVER_QUERY_LIMIT" ? "Google が上限を返した（今日はもう聞けない）" : "Google に聞けなかった" + (e && e.code ? "（" + e.code + "）" : "")); return; }
   if (align !== me) { me.asking = false; return; }
+  if (!addrs) { alignAskEnd(me, "Google の答えが来ない（もう一度押す）"); return; }
   if (!addrs.length) { alignAskEnd(me, "Google の答えなし"); return; }
-  let exact = null, near = null, lot0 = "", far = Infinity, tried = 0;
+  let exact = null, near = null, lot0 = "", farM = Infinity, farLot = "", tried = 0, loadErr = null;
   try {
     for (const a of addrs) {
       const t = lotTailFull(a);
@@ -2822,16 +2826,19 @@ async function alignGoogleMatch() {   // 選び中の「Google照合」: 十字�
       let best = null;
       for (const row of r.rows) {
         const m = metersBetween(row.f.rla, row.f.rlo, q.lat, q.lng);   // 元のデータの位置から（目印にできるかの縛りと同じ測り方）
-        if (m < far) far = m;
+        if (m < farM) { farM = m; farLot = t.lot; }
         if (m <= PARCEL_ANCHOR_MAX_M && (!best || m < best.m)) best = { row, m, kind: r.kind, lot: t.lot };
       }
       if (!best) continue;
       if (best.kind === "exact") { exact = best; break; }
       if (!near) near = best;
     }
-  } catch (e) { alignAskEnd(me, "筆データを読めなかった: " + anchorErr(e)); return; }
+  } catch (e) { loadErr = e; }   // 途中で読めなくなっても、それまでに見つけた筆があれば使う
+  if (align !== me) { me.asking = false; return; }
+  if (alignMoved(q)) { alignAskEnd(me, "地図を動かしたので、答えは使わなかった（もう一度押す）"); return; }
   const pick = exact || near;
-  if (!pick) { alignAskEnd(me, !lot0 ? "Google の答えに番地が無い: " + addrs[0] : far < Infinity ? "Google の答え " + lot0 + " の筆は、十字から " + Math.round(far) + " m 離れている（" + PARCEL_ANCHOR_MAX_M + " m まで）" : "Google の答え " + lot0 + " と同じ番地の筆は、筆データに無い"); return; }
+  if (!pick && loadErr) { alignAskEnd(me, "筆データを読めなかった: " + anchorErr(loadErr)); return; }
+  if (!pick) { alignAskEnd(me, !lot0 ? "Google の答えに番地が無い: " + addrs[0] : farM < Infinity ? "Google の答え " + farLot + " の筆は、十字から " + Math.round(farM) + " m 離れている（" + PARCEL_ANCHOR_MAX_M + " m まで）" : "Google の答え " + lot0 + " と同じ番地の筆は、筆データに無い"); return; }
   const f = pick.row.f;
   map.setCenter({ lat: f.la, lng: f.lo });
   if (map.getZoom() < PARCEL_LABEL_ZOOM) map.setZoom(PARCEL_LABEL_ZOOM + 1);
