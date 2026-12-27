@@ -1291,9 +1291,9 @@ async function branchResults(req, q, n) {   // { list: 近い番地の答え, er
     return { list: (results || []).filter(r => isBranchOf(r, n)), err: null };
   } catch (err) { return { list: [], err: err && err.code === "ZERO_RESULTS" ? null : (err || {}) }; }
 }
-// 筆データで探す（2026-12-27）: 入れた番地が、Google の答えのどれにも無いとき（町だけの答え・何も返らない）、筆データ（下の「parcels」の節）から、同じ地番の筆を探す。
+// 筆データで探す（2026-12-27）: 入れた文字が番地で終わるとき、メモの次に（Google より先に）、筆データ（下の「parcels」の節）から、同じ地番の筆を探す。
 // Google への問い合わせは使わない（端末に読み込んだ筆データを引くだけ。初めての地区は、読み込みに数秒かかる）。入れた番地の筆があれば、その代表点を出す。
-// 無ければ、同じ本番の枝違い（123 に対する 123-1・123-2。入れたのが 123-3 なら 123 と 123-1…）を出す。どちらも位置は概略（数十 m ずれうる）なので、位置は「おおよそ」にして、断り書きを付ける。
+// 無ければ、同じ本番の枝違い（123 に対する 123-1・123-2。入れたのが 123-3 なら 123 と 123-1…）を出す。どちらも位置は概略（数十〜数百 m ずれうる）なので、位置は「おおよそ」にして、断り書きを付ける。
 // 地区は、入れた文字の町名の部分で決める: 目録の area_name から「大字」と（）の補足を除いた名前が、番地の前の文字の終わりにあるもの（「ダミー町」が、別の町の「ダミー町口」に当たらないように、終わりで比べる）。
 //   いちばん長い名前だけを採る（「…2丁目」を持つ地区と、持たない地区が同じ名前で始まるとき）。同じ地番が複数の区域にあるとき（area_name だけが違う）は、区域ごとに出す
 const PARCEL_CHOME_MAX = 20;   // 入れた番地の先頭の数字がこれ以下なら、丁目かもしれない（近い番地を出すかの判断だけに使う）
@@ -1389,8 +1389,10 @@ function parcelResult(row) {   // 筆 1 つを、Google の検索結果と同じ
 // メモ（保存した訂正）から探す（2026-12-27、本人の指示「検索の優先度は メモ → 筆データ → Google」）。入れた文字が番地で終わるとき、保存した住所（pin.address）が同じ番地のものを探す。
 // 自分で直した住所なので、位置は本物（「おおよそ」にしない）。同じ番地が無いとき、入れた番地が枝番なしなら、その枝番（123 に対する 123-1・123-2）を「近い番地」で出す。
 // 番地で終わらない入力・メモの自由な文章（memo 欄）は探さない（住所の検索ではないため）。町名の合わせ方は、どちらかが他方の続きで、境目が市区郡町村などの区切りのとき（「北ダミー町」は「ダミー町」に当たらない）
-// 町名なしで保存した住所（「123」「123-4」。本人の保存はほとんどこの形）は、町が分からないので、保存した点の位置が、入れた町の地区（筆データの目録の範囲）に入っているときだけ当てる。
-//   目録が読めない（トークンなし・通信できない）ときは、町名なしの保存には当てない。地区の範囲は重なる所があり、同じ番号が両方の地区にあって、その重なりに点があると、取り違えうる（まれ）
+// 町名なしで保存した住所（「123」「123-4」。本人の保存はほとんどこの形）は、町が分からない。筆データで確かめる: 保存した点の近く（500 m 以内）の、同じ番号の筆のうち最も近いものの区域を、その保存の持ち主の区域とみなし、
+//   入れた町（と市・区）の区域と同じときだけ当てる。隣の町の同じ番号・同じファイルの別の区域（大字と N丁目）の同じ番号を取り違えないため（目録の範囲は、区域ごとではなく、重なる）。
+//   確かめられないとき（目録・筆データが読めない・近くに同じ番号の筆が無い）は当てない。町名つきの保存でも、入れた文字に市・区などの前置きが付いていて、保存した住所には無いとき
+//   （保存「ダミー町123」・入れた「別の市ダミー町123」）は、筆データの市・区と食い違わないときだけ当てる（筆データが読めないときも当てない。目録に入れた町が無いときは、食い違いようがないので当てる）
 function memoKey(s) { return parcelNorm(normalizeForCopy(s)).replace(/大字/g, ""); }
 function townAgrees(x, y) {
   if (!x || !y) return false;
@@ -1399,34 +1401,53 @@ function townAgrees(x, y) {
   const k = lo.length - sh.length;
   return k === 0 || /[市区郡町村県都府道]/.test(lo[k - 1]);
 }
-const MEMO_BOX_MARGIN = 0.002;   // 地区の範囲の外側の余裕（度。約 200 m）
+const MEMO_BOX_MARGIN = 0.002;   // 地区の範囲の外側の余裕（度。約 200 m）。町名なしの保存の持ち主の区域を決めるとき、どの地区のファイルを見るかに使う
+const MEMO_OWNER_MAX_M = 500;   // 持ち主の筆: 保存した点から、同じ番号の筆の代表点まで、この距離以内（筆データの位置のずれ 0〜350 m を見込む）
 function bareLot(address) { const m = normalizeForCopy(address).match(/^(\d{1,5}(?:-\d{1,5}){0,2})(?:番地|番)?$/); return m ? m[1] : ""; }   // 町名なしの番地（「123」「123-4」）
-function townBoxes(idx, pre) {   // 入れた町の地区の範囲（目録の bbox [西, 南, 東, 北]）。町が目録に無ければ []
-  const out = [];
-  for (const h of parcelAreaMatches(idx, pre)) { const e = idx.files.find(x => x.file === h.file); if (e && e.bbox) out.push(e.bbox); }
-  return out;
+async function memoOwner(idx, datas, p, lot) {   // 町名なしの保存 p（番地 lot）の持ち主の区域: { file, area, m }。決められなければ null。datas: 読み込み済みの地区（ファイル名 → データ。足していく）
+  let best = null;
+  for (const e of idx.files) {
+    const mg = MEMO_BOX_MARGIN;
+    if (!e.bbox || p.lng < e.bbox[0] - mg || p.lng > e.bbox[2] + mg || p.lat < e.bbox[1] - mg || p.lat > e.bbox[3] + mg) continue;
+    let d = datas.get(e.file);
+    if (!d) { try { d = await parcelData(e.file); } catch (er) { return null; } datas.set(e.file, d); }   // 近くの地区が 1 つでも読めないと、どの区域か決められない
+    for (const f of d.feats) {
+      if (!f.n || f.c !== lot) continue;
+      const m = metersBetween(p.lat, p.lng, f.la, f.lo);
+      if (!best || m < best.m) best = { file: e.file, area: f.a, m };
+    }
+  }
+  return best && best.m <= MEMO_OWNER_MAX_M ? best : null;
 }
-function memoLookup(q, list, idx) {   // { kind: "exact" | "near", lot, rows: [pin] }。入力が番地で終わらない・当たる保存がない → null。idx: 筆データの目録（あれば、町名なしの保存にも当てる）
+async function memoLookup(q, list, idx) {   // { kind: "exact" | "near", lot, rows: [pin] }。入力が番地で終わらない・当たる保存がない → null。idx: 筆データの目録（あれば、町名なしの保存にも当てる）。町の確かめに筆データを読むことがある
   const t = lotTailFull(q);
   if (!t) return null;
   const qpre = memoKey(t.pre);
-  let boxes = null;
-  const exact = [], near = [];
+  const cand = [];   // 番地が合う保存（町の確かめはこのあと）
   for (const p of list || []) {
     if (!p || p.deleted || typeof p.address !== "string" || typeof p.lat !== "number" || typeof p.lng !== "number") continue;
     const a = lotTailFull(p.address);
-    let lot;
-    if (a) { if (!townAgrees(qpre, memoKey(a.pre))) continue; lot = a.lot; }
-    else {
-      lot = bareLot(p.address);
-      if (!lot || !idx) continue;
-      boxes = boxes || townBoxes(idx, t.pre);
-      const m = MEMO_BOX_MARGIN;
-      if (!boxes.some(b => p.lng >= b[0] - m && p.lng <= b[2] + m && p.lat >= b[1] - m && p.lat <= b[3] + m)) continue;
-    }
-    if (lot === t.lot) exact.push(p);
-    else if (!t.lot.includes("-") && lot.startsWith(t.lot + "-")) near.push({ p, e: Number(lot.slice(t.lot.length + 1).split("-")[0]) });
+    let lot, bare = false, extra = false;
+    if (a) { const mp = memoKey(a.pre); if (!townAgrees(qpre, mp)) continue; lot = a.lot; extra = mp.length < qpre.length; }   // extra: 入れた文字に、保存した住所に無い前置きがある
+    else { lot = bareLot(p.address); if (!lot) continue; bare = true; }
+    if (lot === t.lot) cand.push({ p, lot, bare, extra, exact: true });
+    else if (!t.lot.includes("-") && lot.startsWith(t.lot + "-")) cand.push({ p, lot, bare, extra, exact: false, e: Number(lot.slice(t.lot.length + 1).split("-")[0]) });
   }
+  let kept = cand;
+  if (cand.some(c => c.bare || c.extra)) {   // 町の確かめが要るものがあるときだけ、筆データを引く
+    const hits = idx ? parcelAreaMatches(idx, t.pre) : [];
+    const datas = new Map(), okHits = [];
+    for (const h of hits) { try { const d = await parcelData(h.file); datas.set(h.file, d); if (parcelPrefixOk(t.pre, h.len, d.prefix)) okHits.push(h); } catch (er) {} }
+    kept = [];
+    for (const c of cand) {
+      if (c.bare) {
+        if (!okHits.length) continue;
+        const o = await memoOwner(idx, datas, c.p, c.lot);
+        if (o && okHits.some(h => h.file === o.file && h.areas.includes(o.area))) kept.push(c);
+      } else if (!c.extra || !hits.length || okHits.length) kept.push(c);
+    }
+  }
+  const exact = kept.filter(c => c.exact).map(c => c.p), near = kept.filter(c => !c.exact);
   if (exact.length) return { kind: "exact", lot: t.lot, rows: exact.slice(0, 5) };
   if (near.length) return { kind: "near", lot: t.lot, rows: near.sort((x, y) => x.e - y.e).slice(0, 5).map(x => x.p) };
   return null;
@@ -1452,24 +1473,25 @@ $("searchForm").onsubmit = async e => {
   const n = parentLotOf(q), tailF = lotTailFull(q), pTail = tailF && parcelEnabled() ? tailF : null;   // tailF: 番地で終わる入力（枝番つきも）。pTail: そのうち、筆データで探せるとき
   let results = null, lotNote = "";
   // 優先度（本人の指示 2026-12-27）: ① メモ（保存した訂正）→ ② 筆データ → ③ Google。上で見つかれば、下は使わない（Google の枠も使わない）
+  // ただし「近い番地」は、同じ番地の確かな答えより後: メモの一致 → 筆の一致 → メモの近い番地 → 筆の近い番地 → Google（メモの「123-4」が、筆データにある「123」を隠さないように）
+  const useMemo = mm => { results = mm.rows.map(p => memoResult(p, tailF.pre)); if (mm.kind === "near") lotNote = "「" + mm.lot + "」のメモは無かった。同じ番号の、保存したメモの住所を出している（入れた番地とは別の土地）"; };
+  const useParcel = pr => { results = pr.rows.map(parcelResult); lotNote = pr.kind === "exact" ? "筆データ（概略）の位置。数十〜数百 m ずれることがある" : "「" + pr.lot + "」の筆は筆データに無かった。同じ番号の近い番地を出している（筆データ・概略の位置。数十〜数百 m ずれることがある）"; };
+  let mm = null, pr = null;
   if (tailF) {
+    resultsMsg(parcelEnabled() ? "メモと筆データで探している" : "メモで探している");   // 目録や筆データを待つ間、前の検索の一覧が残って押せることのないように
     const idxM = parcelEnabled() ? await raceTimeout(parcelIndex().catch(() => null), PARCEL_SEARCH_MS) : null;   // 目録（町名なしの保存に町を当てるため。小さいファイルで、控えもある）
     if (mySeq !== searchSeq) return;
-    const mm = memoLookup(q, pins, idxM);
-    if (mm && mm.rows.length) {
-      results = mm.rows.map(p => memoResult(p, tailF.pre));
-      if (mm.kind === "near") lotNote = "「" + mm.lot + "」のメモは無かった。同じ番号の、保存したメモの住所を出している（入れた番地とは別の土地）";
-    }
+    mm = await raceTimeout(memoLookup(q, pins, idxM).catch(() => null), PARCEL_SEARCH_MS);
+    if (mySeq !== searchSeq) return;
+    if (mm && mm.rows.length && mm.kind === "exact") useMemo(mm);
   }
   if (!results && pTail) {   // 筆データ（Google の枠は使わない）。初めての地区は読み込みに数秒かかる。見つからなければ ③ へ
-    resultsMsg("筆データで探している");
-    const pr = await raceTimeout(parcelLookup(q).catch(() => null), PARCEL_SEARCH_MS);
+    pr = await raceTimeout(parcelLookup(q).catch(() => null), PARCEL_SEARCH_MS);
     if (mySeq !== searchSeq) return;
-    if (pr && pr.rows.length) {
-      results = pr.rows.map(parcelResult);
-      lotNote = pr.kind === "exact" ? "筆データ（概略）の位置。数十 m ずれることがある" : "「" + pr.lot + "」の筆は筆データに無かった。同じ番号の近い番地を出している（筆データ・概略の位置。数十 m ずれることがある）";
-    }
+    if (pr && pr.rows.length && pr.kind === "exact") useParcel(pr);
   }
+  if (!results && mm && mm.rows.length && mm.kind === "near") useMemo(mm);
+  if (!results && pr && pr.rows.length) useParcel(pr);   // 筆の近い番地
   if (!results) {   // ③ Google
     resultsMsg(withTownNote ? "検索中（現在地の町名を付けた）: " + q : "検索中");
     const req = { address: q, region: "jp", componentRestrictions: { country: "JP" } };
@@ -1925,7 +1947,7 @@ function initBaseMap() {   // initMap から 1 回。既定は地理院（本人
 // ---- parcels: 筆（土地 1 筆ごとの境界と地番）の枠と番号を、地図に重ねる（2026-12-27。DESIGN.md の同名の節） ----
 // データ: 法務省「登記所備付地図データ」を加工した GeoJSON（地区ごと 1 ファイル）と、その目録 index.json。非公開のデータ用リポ（設定の「データ用リポ」）の parcels/ にあり、
 //   同期と同じトークンで GitHub Contents API から読む（読むだけ）。公開リポには置かない: 町名・区名が公開されるため。コードにも町名を書かず、地区の名前・範囲は目録から読む。
-// 位置は概略: 元の図は実世界の座標を持たず、道路・建物との照合で合わせたもの。数十 m ずれることがある。番地の並び・枝番の確認用で、家の位置の特定には使わない。画面に出典と注意を出す（目録の credit / credit_full）。
+// 位置は概略: 元の図は実世界の座標を持たず、道路・建物との照合で合わせたもの。数十〜数百 m ずれることがある。番地の並び・枝番の確認用で、家の位置の特定には使わない。画面に出典と注意を出す（目録の credit / credit_full）。
 // 読み込み: 地図の倍率が PARCEL_MIN_ZOOM 以上のとき、映っている範囲に重なる地区のファイルだけ（1 ファイル 1〜4 MB）。端末の IndexedDB に控えを置き、次からは ETag で「変わっていないか」だけ聞く（304 なら、本文は送られない）。
 //   通信できなければ控えを使う。控えてよいのは、Google や Yahoo の答えではなく、法務省のデータだから。
 // 描き方: 画面より少し広い canvas 1 枚に、映っている筆の枠を描く。DOM を筆の数だけ作らない（1 地区 8 千筆）。番号は PARCEL_LABEL_ZOOM 以上で、筆の枠が文字より大きいものだけ。
@@ -1934,7 +1956,7 @@ const PARCEL_MIN_ZOOM = 17, PARCEL_LABEL_ZOOM = 18;
 const PARCEL_FILE_RE = /^[A-Za-z0-9_.-]+\.geojson$/;
 const PARCEL_CELL = 0.002;        // 枠を引くための格子の大きさ（度。約 200 m）
 const PARCEL_RETRY_MS = 60000;    // 読み込みに失敗したら、この間は引き直さない（地図を動かすたびに通信しない）
-const PARCEL_ANCHOR_FLAT_M = 150, PARCEL_ANCHOR_FADE_M = 400, PARCEL_ANCHOR_MAX_M = 500;   // 目印の補正: 150 m 以内は目印と同じだけ動かし、400 m で 0 に（なめらかに）。目印の筆が、置いた点から 500 m を超えて離れていたら、その目印は使わない
+const PARCEL_ANCHOR_FLAT_M = 150, PARCEL_ANCHOR_FADE_M = 400, PARCEL_ANCHOR_MAX_M = 500, PARCEL_ANCHOR_BAND_K = 1.6;   // 目印の補正: 150 m 以内は目印と同じだけ動かし、400 m で 0 に（なめらかに）。動かす量が大きいと、減らす帯を広げる（帯の幅 ≥ 動かす量 × 1.6。滑らかな減り方の傾きは最大で 1.5 ÷ 帯の幅なので、動かす量が帯の幅の 2/3 を超えると、隣どうしの前後が入れ替わる）。目印の筆が、置いた点から 500 m を超えて離れていたら、その目印は使わない
 const PARCEL_FETCH_MS = 60000;    // 1 ファイルの読み込み（通信と本文の受け取り）の時間切れ。返らない通信で待ち続けない
 const PARCEL_DB_MS = 3000;        // 控えの置き場（IndexedDB）が開かないまま返らないときは、控えなしで進む
 const PARCEL_MAX_PX = 12e6;       // canvas の画素数の上限（iOS は約 1,678 万画素まで。超えると何も描かれない）。超えるときは dpr を下げる
@@ -2011,7 +2033,7 @@ function parseParcelIndex(text) {   // 目録: { files: [{ file, count, bbox, ar
   if (Array.isArray(j.anchors)) for (const a of j.anchors) {   // 目印: { file, chiban, area?, lat, lng }（筆 chiban の、実地で確かめた本当の位置）
     if (a && typeof a.file === "string" && PARCEL_FILE_RE.test(a.file) && typeof a.chiban === "string" && a.chiban && Number.isFinite(a.lat) && Number.isFinite(a.lng) && Math.abs(a.lat) <= 90 && Math.abs(a.lng) <= 180) anchors.push({ file: a.file, chiban: a.chiban, area: typeof a.area === "string" ? a.area : "", lat: a.lat, lng: a.lng });
   }
-  return { files, anchors, credit: typeof j.credit === "string" ? j.credit : "", creditFull: typeof j.credit_full === "string" ? j.credit_full : "" };
+  return { files, anchors, anchorsKnown: Array.isArray(j.anchors), credit: typeof j.credit === "string" ? j.credit : "", creditFull: typeof j.credit_full === "string" ? j.credit_full : "" };
 }
 let parcelGen = 0;   // parcelReset のたびに増える。読み込み中だった古い呼び出しが、あとから結果を書き込まないように
 async function parcelIndex() {
@@ -2031,7 +2053,7 @@ async function parcelIndex() {
   return parcelIdxP;
 }
 function anchorShifts(feats, anchors) {   // 目印ごとの { 目印の筆の、元の位置（経緯度）, 動かす量（経緯度） }。置いた点の近く（500 m 以内）に、同じ番号（と区域）の筆が無ければ、その目印は使わない
-  const out = [];
+  const out = [], used = new Set();
   for (const a of anchors || []) {
     let best = null;
     for (const f of feats) {
@@ -2039,7 +2061,10 @@ function anchorShifts(feats, anchors) {   // 目印ごとの { 目印の筆の�
       const m = metersBetween(f.la, f.lo, a.lat, a.lng);
       if (!best || m < best.m) best = { f, m };
     }
-    if (best && best.m <= PARCEL_ANCHOR_MAX_M) out.push({ lo: best.f.lo, la: best.f.la, dlo: a.lng - best.f.lo, dla: a.lat - best.f.la });
+    if (best && best.m <= PARCEL_ANCHOR_MAX_M && !used.has(best.f)) {   // 同じ筆を指す目印は 1 つだけ（重ねても効く範囲を広げない）
+      used.add(best.f);
+      out.push({ lo: best.f.lo, la: best.f.la, dlo: a.lng - best.f.lo, dla: a.lat - best.f.la, end: PARCEL_ANCHOR_FLAT_M + Math.max(PARCEL_ANCHOR_FADE_M - PARCEL_ANCHOR_FLAT_M, PARCEL_ANCHOR_BAND_K * best.m) });   // end: 動かす量が 0 になる距離
+    }
   }
   return out;
 }
@@ -2048,7 +2073,7 @@ function anchorShiftAt(shifts, la, lo) {   // この点（筆の代表点）を�
   let sw = 0, dlo = 0, dla = 0;
   for (const a of shifts) {
     const d = metersBetween(la, lo, a.la, a.lo);
-    const t = Math.min(1, Math.max(0, (d - PARCEL_ANCHOR_FLAT_M) / (PARCEL_ANCHOR_FADE_M - PARCEL_ANCHOR_FLAT_M)));
+    const t = Math.min(1, Math.max(0, (d - PARCEL_ANCHOR_FLAT_M) / (a.end - PARCEL_ANCHOR_FLAT_M)));
     const w = 1 - t * t * (3 - 2 * t);
     if (w > 0) { sw += w; dlo += w * a.dlo; dla += w * a.dla; }
   }
@@ -2269,10 +2294,10 @@ function renderParcelDlg() {   // 設定の窓の、筆の欄
   if (!cfg) t = "トークンを保存すると使える（データは、同期と同じ非公開のリポから読む）";
   else if (!parcelEnabled()) t = "出さない設定（検索でも使わない）";
   else {
-    const loaded = [...parcelFiles.values()].filter(e => e.data).length;
-    t = (parcelIdx ? "目録 " + parcelIdx.files.length + " 地区・読み込み済み " + loaded + " 地区" : "地図を倍率 " + PARCEL_MIN_ZOOM + " 以上に寄せると、そのあたりの地区を読み込む") + (parcelStatus ? "。読み込みの問題: " + parcelStatus : "");
+    const loadedE = [...parcelFiles.values()].filter(e => e.data), loaded = loadedE.length, anch = loadedE.reduce((n, e) => n + (e.data.anchored || 0), 0);
+    t = (parcelIdx ? "目録 " + parcelIdx.files.length + " 地区・位置合わせの目印 " + parcelIdx.anchors.length + " 件" + (parcelIdx.anchorsKnown ? "" : "（目録に目印の欄が無い。古い控えかもしれない）") + "・読み込み済み " + loaded + " 地区（目印を使えたのは " + anch + " 件）" : "地図を倍率 " + PARCEL_MIN_ZOOM + " 以上に寄せると、そのあたりの地区を読み込む") + (parcelStatus ? "。読み込みの問題: " + parcelStatus : "");
   }
-  msg.textContent = t + "\n位置は概略で、数十 m ずれることがある。番地の並び・枝番の確認用（家の位置の特定には使わない）。地番は土地の番号で、家屋の番号ではない" + (parcelIdx && parcelIdx.creditFull ? "\n" + parcelIdx.creditFull : "");
+  msg.textContent = t + "\n位置は概略で、数十〜数百 m ずれることがある。番地の並び・枝番の確認用（家の位置の特定には使わない）。地番は土地の番号で、家屋の番号ではない" + (parcelIdx && parcelIdx.creditFull ? "\n" + parcelIdx.creditFull : "");
 }
 function initParcels() {   // initMap から 1 回
   parcelOverlay = new (parcelOverlayClass())();
