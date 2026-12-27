@@ -2784,7 +2784,7 @@ async function alignCommit() {   // 「決定」: 十字の下の位置を、そ
       const x = anchorsDocSet(doc, a, y => alignLegacy(y, file, f, d));
       if (!f.s) return x;
       const now = rotParts(parseRotation(doc.rotation), f.s, me.ra);   // 書く直前の、保存済みの角度
-      if (now.other !== base.other || (now.scope !== base.scope && now.scope !== want)) throw new Error("角度が変わっていた。選び直して");   // 別の端末・設定の窓で変わった: 見ていた角度と違うものを保存しない（すでに want なのは、前の保存が届いていた押し直し）
+      if (now.other !== base.other || (now.scope !== base.scope && now.scope !== want)) { const err = new Error("角度が変わっていた。選び直して"); err.fresh = doc; throw err; }   // 別の端末・設定の窓で変わった: 見ていた角度と違うものを保存しない（すでに want なのは、前の保存が届いていた押し直し）
       return rd && now.scope !== want ? rotationEdit(x, me.ra, f.s, () => want) : x;   // 足さずに、決まった値にする（押し直しでも二重にならない）
     });
     parcelAnchorsChanged(next);
@@ -2795,6 +2795,7 @@ async function alignCommit() {   // 「決定」: 十字の下の位置を、そ
     showToast("目印を登録した: " + a.chiban + (rd ? "　角度 " + degText(rd) : ""));
     parcelRefresh();
   } catch (e) {
+    if (e && e.fresh) { parcelAnchorsChanged(e.fresh); parcelRefresh(); }   // 断ったときは、読み直した最新の目印・角度を手元に反映して、地区を作り直す（そうしないと、選び直しても古い角度のまま、同じ理由で断られ続ける）
     if (align === me) { me.busy = false; me.err = "保存できなかった: " + anchorErr(e); alignRender(); }
   }
 }
