@@ -1402,27 +1402,27 @@ function townAgrees(x, y) {
   const k = lo.length - sh.length;
   return k === 0 || /[市区郡町村県都府道]/.test(lo[k - 1]);
 }
-const MEMO_BOX_MARGIN = 0.006;   // 地区の範囲の外側の余裕（度。約 600 m）。持ち主の上限（500 m）と、筆データのずれ（〜350 m）を見込んで、これより遠い地区のファイルは見ない
+const MEMO_BOX_MARGIN_LAT = 0.0045, MEMO_BOX_MARGIN_LNG = 0.0056;   // 地区の範囲の外側の余裕（度。どちらも約 500 m。持ち主の上限と同じ）。持ち主の筆は、保存した点から 500 m 以内にあり、その筆はそのファイルの範囲の中にあるので、持ち主のファイルは必ず見つかる。これより遠い地区のファイルは見ない（初回に読むファイルを増やさないため）
 const MEMO_OWNER_MAX_M = 500;   // 持ち主の筆: 保存した点から、同じ番号の筆の代表点まで、この距離以内
 const MEMO_OWNER_GAP_M = 200;   // 持ち主の区域と、別の区域の同じ番号の筆との、距離の差がこれ未満なら、決められない（筆データのずれがこれより大きく、順位が入れ替わりうる）
 function bareLot(address) { const m = normalizeForCopy(address).match(/^(\d{1,5}(?:-\d{1,5}){0,2})(?:番地|番)?$/); return m ? m[1] : ""; }   // 町名なしの番地（「123」「123-4」）
-async function memoOwner(idx, datas, p, lot) {   // 町名なしの保存 p（番地 lot）の持ち主の区域: { file, area, m }。決められなければ null。datas: 読み込み済みの地区（ファイル名 → データ。足していく）
-  const by = new Map();   // 区域（ファイル + 区域名）ごとの、同じ番号の最も近い筆までの距離
-  for (const e of idx.files) {
-    const mg = MEMO_BOX_MARGIN;
-    if (!e.bbox || p.lng < e.bbox[0] - mg || p.lng > e.bbox[2] + mg || p.lat < e.bbox[1] - mg || p.lat > e.bbox[3] + mg) continue;
-    let d = datas.get(e.file);
-    if (!d) { try { d = await parcelData(e.file); } catch (er) { return null; } datas.set(e.file, d); }   // 近くの地区が 1 つでも読めないと、どの区域か決められない
+async function memoOwner(idx, datas, p, lot) {   // 町名なしの保存 p（番地 lot）の持ち主の区域: { status: "ok", file, area, m } / { status: "none" }（近くに同じ番号の筆が無い）/ { status: "ambiguous" }（別の区域の同じ番号が、ほぼ同じ近さ）/ { status: "unreadable" }（近くの地区のファイルが読めない）。datas: 読み込み済みの地区（ファイル名 → データ。足していく）
+  const by = new Map();   // 区域（ファイル + 区域の名前。「大字」と（）の補足を除いた形）ごとの、同じ番号の最も近い筆までの距離（「大字X」と「大字X（旧分）」は同じ町なので、1 つに数える）
+  const near = idx.files.filter(e => e.bbox && p.lng >= e.bbox[0] - MEMO_BOX_MARGIN_LNG && p.lng <= e.bbox[2] + MEMO_BOX_MARGIN_LNG && p.lat >= e.bbox[1] - MEMO_BOX_MARGIN_LAT && p.lat <= e.bbox[3] + MEMO_BOX_MARGIN_LAT);
+  try { await Promise.all(near.filter(e => !datas.has(e.file)).map(async e => { datas.set(e.file, await parcelData(e.file)); })); } catch (er) { return { status: "unreadable" }; }   // 近くの地区を同時に読む（初回の待ちを短くする）。1 つでも読めないと、どの区域か決められない
+  for (const e of near) {
+    const d = datas.get(e.file);
+    if (!d) return { status: "unreadable" };
     for (const f of d.feats) {
       if (!f.n || f.c !== lot) continue;
-      const m = metersBetween(p.lat, p.lng, f.la, f.lo), k = e.file + "\n" + f.a;
+      const m = metersBetween(p.lat, p.lng, f.la, f.lo), k = e.file + "\n" + parcelBase(f.a);
       if (!by.has(k) || m < by.get(k).m) by.set(k, { file: e.file, area: f.a, m });
     }
   }
   const list = [...by.values()].sort((x, y) => x.m - y.m);
-  if (!list.length || list[0].m > MEMO_OWNER_MAX_M) return null;
-  if (list.length > 1 && list[1].m - list[0].m < MEMO_OWNER_GAP_M) return null;   // 別の区域の同じ番号が、ほぼ同じ近さにある
-  return list[0];
+  if (!list.length || list[0].m > MEMO_OWNER_MAX_M) return { status: "none" };
+  if (list.length > 1 && list[1].m - list[0].m < MEMO_OWNER_GAP_M) return { status: "ambiguous" };   // 別の区域の同じ番号が、ほぼ同じ近さにある
+  return { status: "ok", ...list[0] };
 }
 async function memoVerify(t, idx, check) {   // 町の確かめが要る保存（町名なし・入れた文字に前置きが多い）のうち、入れた町のものと確かめられたもの
   if (!idx) return check.filter(c => !c.bare);   // 目録が読めない（トークンなし・通信できない・筆の表示オフ）: 町名なしは確かめられず当てない。町名つきは、文字の一致だけで当てる（市・区の食い違いは見られない）
@@ -1436,7 +1436,8 @@ async function memoVerify(t, idx, check) {   // 町の確かめが要る保存�
     const ok = mine.filter(h => okHits.includes(h));
     if (!ok.length) continue;   // 入れた市・区が筆データと食い違う、または筆データが読めない
     const o = await memoOwner(idx, datas, c.p, c.lot);
-    if (o && ok.some(h => h.file === o.file && h.areas.includes(o.area))) out.push(c);   // 保存した点が、入れた町の区域の筆の上にある
+    if (o.status === "ok") { if (ok.some(h => h.file === o.file && h.areas.includes(o.area))) out.push(c); }   // 保存した点が、入れた町の区域の筆の上にある
+    else if (o.status === "none" && !c.bare) out.push(c);   // 町名つきの保存で、近くに同じ番号の筆が無い（筆データに無い番地。メモの出番）: 食い違いようがないので当てる
   }
   return out;
 }
@@ -1456,7 +1457,7 @@ async function memoLookup(q, list, idx) {   // { kind: "exact" | "near", lot, ro
     (bare || extra ? check : cheap).push({ p, lot, bare, extra, mp, exact, e: exact ? 0 : Number(lot.slice(t.lot.length + 1).split("-")[0]) });
   }
   let kept = cheap;
-  if (check.length) {
+  if (check.length && !cheap.some(c => c.exact)) {   // 確かめの要らない一致があれば、確かめを待たずにそれを出す（確かめが要るほうの同じ番地は、並べない）
     let ver = null;
     try { ver = await raceTimeout(memoVerify(t, idx, check), PARCEL_SEARCH_MS); } catch (er) {}   // 確かめが遅れても、失敗しても、確かめの要らない保存は捨てない
     if (ver) kept = cheap.concat(ver);
