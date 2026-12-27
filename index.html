@@ -1934,6 +1934,7 @@ const PARCEL_MIN_ZOOM = 17, PARCEL_LABEL_ZOOM = 18;
 const PARCEL_FILE_RE = /^[A-Za-z0-9_.-]+\.geojson$/;
 const PARCEL_CELL = 0.002;        // 枠を引くための格子の大きさ（度。約 200 m）
 const PARCEL_RETRY_MS = 60000;    // 読み込みに失敗したら、この間は引き直さない（地図を動かすたびに通信しない）
+const PARCEL_ANCHOR_FLAT_M = 150, PARCEL_ANCHOR_FADE_M = 400, PARCEL_ANCHOR_MAX_M = 500;   // 目印の補正: 150 m 以内は目印と同じだけ動かし、400 m で 0 に（なめらかに）。目印の筆が、置いた点から 500 m を超えて離れていたら、その目印は使わない
 const PARCEL_FETCH_MS = 60000;    // 1 ファイルの読み込み（通信と本文の受け取り）の時間切れ。返らない通信で待ち続けない
 const PARCEL_DB_MS = 3000;        // 控えの置き場（IndexedDB）が開かないまま返らないときは、控えなしで進む
 const PARCEL_MAX_PX = 12e6;       // canvas の画素数の上限（iOS は約 1,678 万画素まで。超えると何も描かれない）。超えるときは dpr を下げる
@@ -2006,7 +2007,11 @@ function parseParcelIndex(text) {   // 目録: { files: [{ file, count, bbox, ar
     files.push({ file: x.file, count: Number.isFinite(x.count) ? x.count : 0, bbox: x.bbox, areas: Array.isArray(x.areas) ? x.areas.filter(a => typeof a === "string") : [] });
   }
   if (!files.length) return null;
-  return { files, credit: typeof j.credit === "string" ? j.credit : "", creditFull: typeof j.credit_full === "string" ? j.credit_full : "" };
+  const anchors = [];
+  if (Array.isArray(j.anchors)) for (const a of j.anchors) {   // 目印: { file, chiban, area?, lat, lng }（筆 chiban の、実地で確かめた本当の位置）
+    if (a && typeof a.file === "string" && PARCEL_FILE_RE.test(a.file) && typeof a.chiban === "string" && a.chiban && Number.isFinite(a.lat) && Number.isFinite(a.lng) && Math.abs(a.lat) <= 90 && Math.abs(a.lng) <= 180) anchors.push({ file: a.file, chiban: a.chiban, area: typeof a.area === "string" ? a.area : "", lat: a.lat, lng: a.lng });
+  }
+  return { files, anchors, credit: typeof j.credit === "string" ? j.credit : "", creditFull: typeof j.credit_full === "string" ? j.credit_full : "" };
 }
 let parcelGen = 0;   // parcelReset のたびに増える。読み込み中だった古い呼び出しが、あとから結果を書き込まないように
 async function parcelIndex() {
@@ -2025,7 +2030,32 @@ async function parcelIndex() {
   }
   return parcelIdxP;
 }
-function buildParcels(gj) {   // GeoJSON → { feats, grid, bbox, prefix }。枠は経緯度の並び（Float64Array）で持つ。形の違う筆は捨てる
+function anchorShifts(feats, anchors) {   // 目印ごとの { 目印の筆の、元の位置（経緯度）, 動かす量（経緯度） }。置いた点の近く（500 m 以内）に、同じ番号（と区域）の筆が無ければ、その目印は使わない
+  const out = [];
+  for (const a of anchors || []) {
+    let best = null;
+    for (const f of feats) {
+      if (!f.n || f.c !== a.chiban || (a.area && f.a !== a.area)) continue;
+      const m = metersBetween(f.la, f.lo, a.lat, a.lng);
+      if (!best || m < best.m) best = { f, m };
+    }
+    if (best && best.m <= PARCEL_ANCHOR_MAX_M) out.push({ lo: best.f.lo, la: best.f.la, dlo: a.lng - best.f.lo, dla: a.lat - best.f.la });
+  }
+  return out;
+}
+function metersBetween(la1, lo1, la2, lo2) { const k = Math.cos((la1 + la2) / 2 * Math.PI / 180); return Math.hypot((lo2 - lo1) * k, la2 - la1) * 111320; }
+function anchorShiftAt(shifts, la, lo) {   // この点（筆の代表点）を動かす量 [経度, 緯度]。目印から FLAT 以内は目印と同じ・FADE で 0（なめらか）。目印が複数なら、重みつきの平均（重みの合計が 1 を超えるときは割る）
+  let sw = 0, dlo = 0, dla = 0;
+  for (const a of shifts) {
+    const d = metersBetween(la, lo, a.la, a.lo);
+    const t = Math.min(1, Math.max(0, (d - PARCEL_ANCHOR_FLAT_M) / (PARCEL_ANCHOR_FADE_M - PARCEL_ANCHOR_FLAT_M)));
+    const w = 1 - t * t * (3 - 2 * t);
+    if (w > 0) { sw += w; dlo += w * a.dlo; dla += w * a.dla; }
+  }
+  const k = sw > 1 ? 1 / sw : 1;
+  return [dlo * k, dla * k];
+}
+function buildParcels(gj, anchors) {   // GeoJSON → { feats, grid, bbox, prefix }。枠は経緯度の並び（Float64Array）で持つ。形の違う筆は捨てる。anchors があれば、目印の近くの筆を平行に動かす（筆ごとに 1 つの量で、形は変えない）
   if (!gj || !Array.isArray(gj.features)) throw new Error("筆のデータの形が違う");
   const feats = [], grid = new Map();
   let W = 180, S = 90, E = -180, N = -90;
@@ -2044,13 +2074,25 @@ function buildParcels(gj) {   // GeoJSON → { feats, grid, bbox, prefix }。枠
     for (const r of rings) for (let k = 0; k < r.length; k += 2) { if (r[k] < w) w = r[k]; if (r[k] > e) e = r[k]; if (r[k + 1] < s) s = r[k + 1]; if (r[k + 1] > n) n = r[k + 1]; }
     if (!rings.length && g.type === "Point" && Number.isFinite(g.coordinates[0]) && Number.isFinite(g.coordinates[1])) { w = e = g.coordinates[0]; s = n = g.coordinates[1]; }   // 小さすぎて潰れた筆は、代表点だけ
     if (!(w <= e && s <= n)) continue;
-    const f = {
+    feats.push({
       c: p.chiban, h: Number.isInteger(p.honban) ? p.honban : null, e: Number.isInteger(p.edaban) ? p.edaban : null,
       a: typeof p.area_name === "string" ? p.area_name : "", n: p.is_numeric_chiban !== false,
       lo: Number.isFinite(p.label_lon) ? p.label_lon : (w + e) / 2, la: Number.isFinite(p.label_lat) ? p.label_lat : (s + n) / 2,
       rings, b: [w, s, e, n]
-    };
-    const i = feats.push(f) - 1;
+    });
+  }
+  const shifts = anchorShifts(feats, anchors);
+  for (let i = 0; i < feats.length; i++) {
+    const f = feats[i];
+    if (shifts.length) {   // 筆の代表点（元の位置）で、動かす量を決め、枠・代表点・範囲を同じだけ動かす
+      const [dlo, dla] = anchorShiftAt(shifts, f.la, f.lo);
+      if (dlo || dla) {
+        for (const r of f.rings) for (let k = 0; k < r.length; k += 2) { r[k] += dlo; r[k + 1] += dla; }
+        f.lo += dlo; f.la += dla;
+        f.b = [f.b[0] + dlo, f.b[1] + dla, f.b[2] + dlo, f.b[3] + dla];
+      }
+    }
+    const [w, s, e, n] = f.b;
     for (let ix = Math.floor(w / PARCEL_CELL); ix <= Math.floor(e / PARCEL_CELL); ix++)
       for (let iy = Math.floor(s / PARCEL_CELL); iy <= Math.floor(n / PARCEL_CELL); iy++) {
         const key = ix + "," + iy;
@@ -2061,7 +2103,7 @@ function buildParcels(gj) {   // GeoJSON → { feats, grid, bbox, prefix }。枠
   }
   const area = gj.metadata && typeof gj.metadata.area === "string" ? gj.metadata.area : "";
   const pm = area.match(/^(.*?)大字/);
-  return { feats, grid, bbox: [W, S, E, N], prefix: pm ? pm[1] : "" };   // prefix: 検索結果の表示に付ける市・区の名前（データの metadata.area の、「大字」より前）
+  return { feats, grid, bbox: [W, S, E, N], prefix: pm ? pm[1] : "", anchored: shifts.length };   // prefix: 検索結果の表示に付ける市・区の名前（データの metadata.area の、「大字」より前）。anchored: 使えた目印の数
 }
 function queryParcels(d, west, south, east, north) {   // 範囲に重なる筆の番号（重複なし）
   const out = [], seen = new Set();
@@ -2087,7 +2129,8 @@ async function parcelData(file) {   // 1 地区のデータ（読み込み済み
     e.p = (async () => {
       const cfg = ghCfg();
       if (!cfg) throw new Error("トークンが未設定");
-      const d = buildParcels(JSON.parse(await parcelText(cfg, file)));
+      const idx = await parcelIndex();   // 目印は目録にある。目録が読めないときは、位置の合っていないデータを黙って使わず、失敗にする（引き直しは 1 分後）
+      const d = buildParcels(JSON.parse(await parcelText(cfg, file)), idx.anchors.filter(a => a.file === file));
       e.data = d;
       return d;
     })().catch(err => { e.failAt = Date.now(); e.err = err.message || String(err); if (parcelFiles.get(file) === e) parcelStatus = e.err; e.p = null; throw err; });
