@@ -2827,6 +2827,7 @@ function parcelAnchorsChanged(doc) {   // 書いた目印を、すぐ地図に�
 }
 function localDate(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }   // 端末の日付（toISOString は UTC で、日本の 9 時前は前の日になる）
 function alignLabelOf(a) { return a.chiban + (a.area ? "（" + a.area + "）" : ""); }
+function alignParcelName(f) { return (f.a ? f.a.replace(/^大字/, "") + " " : "") + f.c; }   // 帯に出す筆の名前: 町名（先頭の「大字」は省く）+ 地番。同じ番号が町ごとにあるので、どの町の筆か分かるように
 function alignRaw(d) { return d.feats.map(x => ({ c: x.c, a: x.a, n: x.n, lo: x.rlo, la: x.rla, src: x })); }   // 読み込むとき（buildParcels）と同じ見方の、元の位置の筆
 function alignLegacy(x, file, f, d) {   // area の無い目印（README では area は任意）が、この筆に当たるか。読み込むときの anchorShifts と同じ決め方（同じ番号のうち、目印の点に一番近い筆）
   if (!x || typeof x !== "object" || x.file !== file || x.chiban !== f.c || x.area) return false;
@@ -2893,13 +2894,13 @@ function alignRender() {   // 画面の下の帯: 字は 1〜2 行だけ（ス�
     for (const st of alignSets()) { all += st.d.sheets || 0; anc += st.d.sheetsAnch || 0; }
     const fr = alignFitRes(align.hit);
     const ha = align.hit && align.hit.f.s && align.hit.d.hand ? align.hit.d.hand.get(align.hit.f.s) : null;   // 手で合わせ終えた図面の、基準の目印
-    parts.push(align.hit ? align.hit.f.c + (alignHasAnchor() ? " 目印あり" + (fr !== undefined ? "（当てはめから " + fr.toFixed(1) + " m）" : ha ? (ha.f === align.hit.f ? "（基準）" : "（ガイド）") : "") : " 目印なし") : "十字を筆の中に置く");
+    parts.push(align.hit ? alignParcelName(align.hit.f) + (alignHasAnchor() ? " 目印あり" + (fr !== undefined ? "（当てはめから " + fr.toFixed(1) + " m）" : ha ? (ha.f === align.hit.f ? "（基準）" : "（ガイド）") : "") : " 目印なし") : "十字を筆の中に置く");
     if (all) parts.push("目印のある図面 " + anc + "/" + all);
     if (parcelLoading()) parts.push("読み込み中…");
     else if (!alignSets().length) parts.push("筆のデータなし（地図を動かす）");
   } else if (c) {
     const f = align.fix.f;
-    parts.push(f.c + "　元から " + offsetText(f.rla, f.rlo, c.lat(), c.lng()));
+    parts.push(alignParcelName(f) + "　元から " + offsetText(f.rla, f.rlo, c.lat(), c.lng()));
     if (align.fix.ex) parts.push("目印から " + offsetText(align.fix.ex.lat, align.fix.ex.lng, c.lat(), c.lng()));
     if (align.gmOn && align.gm) parts.push("Gmapまで " + Math.round(metersBetween(c.lat(), c.lng(), align.gm.lat, align.gm.lng)) + " m");
     if (f.s) {
