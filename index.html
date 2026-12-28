@@ -162,7 +162,7 @@
 <div id="candDbg" hidden></div>
 <div id="toast" hidden role="status"></div>
 <div id="cross" hidden></div>
-<div id="ghost" hidden aria-hidden="true"><svg width="1" height="1" style="position:absolute;left:0;top:0;overflow:visible"><g id="ghostRot"><path id="ghostSheet" fill="none" stroke="rgba(26,115,232,.55)" stroke-width="1" stroke-linejoin="round"></path><path id="ghostPath" fill="rgba(26,115,232,.10)" stroke="#1a73e8" stroke-width="2" stroke-linejoin="round" fill-rule="evenodd"></path></g><text id="ghostNo" x="8" y="-8" style="font:700 13px -apple-system,sans-serif;fill:#0b57d0;stroke:#fff;stroke-width:3px;paint-order:stroke"></text></svg></div>
+<div id="ghost" hidden aria-hidden="true"><svg width="1" height="1" style="position:absolute;left:0;top:0;overflow:visible"><g id="ghostRot"><path id="ghostFrameBg" fill="none" stroke="rgba(255,255,255,.85)" stroke-width="6" stroke-linejoin="round"></path><path id="ghostFrame" fill="none" stroke="rgb(0,150,60)" stroke-width="3" stroke-linejoin="round"></path><path id="ghostSheet" fill="none" stroke="rgba(26,115,232,.55)" stroke-width="1" stroke-linejoin="round"></path><path id="ghostPath" fill="rgba(26,115,232,.10)" stroke="#1a73e8" stroke-width="2" stroke-linejoin="round" fill-rule="evenodd"></path></g><text id="ghostNo" x="8" y="-8" style="font:700 13px -apple-system,sans-serif;fill:#0b57d0;stroke:#fff;stroke-width:3px;paint-order:stroke"></text></svg></div>
 <div id="alignbar" hidden>
   <div id="alignTop"><div class="trow"><div id="alignInfo"></div><button id="alignCancel" type="button">やめる</button></div><div id="alignSet" class="trow set" hidden><button id="nudgeStep" type="button" title="動かす幅を替える">1 画素</button><button id="rotStep" type="button" title="回す角度を替える">1°</button><button id="scaleStep" type="button" title="拡大・縮小の幅を替える">1%</button><button id="rotScope" type="button" title="回転・縮尺を保存する範囲を替える">全図面</button></div></div>
   <div id="alignNudge" class="arow nudge" hidden><button id="nudgeL" type="button" title="枠を左へ">◀</button><button id="nudgeU" type="button" title="枠を上へ">▲</button><button id="nudgeD" type="button" title="枠を下へ">▼</button><button id="nudgeR" type="button" title="枠を右へ">▶</button><button id="rotL" type="button" title="枠を左まわりに回す">↺</button><button id="rotR" type="button" title="枠を右まわりに回す">↻</button><button id="scaleM" type="button" title="枠を縮小する">－</button><button id="scaleP" type="button" title="枠を拡大する">＋</button></div>
@@ -2307,13 +2307,161 @@ async function parcelData(file) {   // 1 地区のデータ（読み込み済み
   }
   return e.p;
 }
+const PARCEL_FRAME = "rgb(0,150,60)", PARCEL_FRAME_CASE = "rgba(255,255,255,0.85)";   // 位置合わせの間だけ: 各図面の最外枠（緑の太い線。白で縁取る）
+const FRAME_CELL_M = 2, FRAME_MAX_CELLS = 160000, FRAME_CLOSE_M = 6, FRAME_MIN_AREA_M2 = 400;
+// 図面の最外枠: 筆の枠は、道や水路が筆として入っていないので隙間だらけで、枠どうしをつないでも外周にならない。そこで、図面の筆を細かい升目（2 m）に塗り、
+// ふくらませて隙間（道）を埋め、囲まれた空きを埋めてから、細らせて元の大きさに戻し、外周の等高線を取る。結果は経緯度の輪（Float64Array）の並び。外に口を開けた広い切れ込みは、そのまま残る
+function frameLoops(rings) {
+  let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
+  for (const r of rings) for (let k = 0; k < r.length; k += 2) { if (r[k] < w) w = r[k]; if (r[k] > e) e = r[k]; if (r[k + 1] < s) s = r[k + 1]; if (r[k + 1] > n) n = r[k + 1]; }
+  if (!(w <= e && s <= n)) return [];
+  const kx = Math.cos((s + n) / 2 * Math.PI / 180) * 111320, ky = 111320;   // 度 → m
+  const W = (e - w) * kx, H = (n - s) * ky;
+  let c = FRAME_CELL_M;
+  if ((W / c + 1) * (H / c + 1) > FRAME_MAX_CELLS) c = Math.sqrt(W * H / FRAME_MAX_CELLS);   // 広い図面は、升を粗くして、数を抑える
+  const rad = Math.max(1, Math.round(FRAME_CLOSE_M / c)), pad = rad + 3;
+  const nx = Math.ceil(W / c) + 2 * pad + 1, ny = Math.ceil(H / c) + 2 * pad + 1;
+  let m = new Uint8Array(nx * ny);
+  for (const r of rings) {   // 筆を塗る（升の中心が枠の中なら 1。細い筆が消えないように、頂点の升も塗る）
+    const xs = new Float64Array(r.length / 2), ys = new Float64Array(r.length / 2);
+    let y0 = Infinity, y1 = -Infinity;
+    for (let k = 0; k < xs.length; k++) {
+      xs[k] = (r[2 * k] - w) * kx; ys[k] = (r[2 * k + 1] - s) * ky;
+      if (ys[k] < y0) y0 = ys[k]; if (ys[k] > y1) y1 = ys[k];
+      m[(Math.floor(ys[k] / c) + pad) * nx + Math.floor(xs[k] / c) + pad] = 1;
+    }
+    const jA = Math.max(0, Math.ceil(y0 / c - 0.5) + pad), jB = Math.min(ny - 1, Math.floor(y1 / c - 0.5) + pad);
+    for (let j = jA; j <= jB; j++) {
+      const yc = (j - pad + 0.5) * c, cr = [];
+      for (let k = 0, q = xs.length - 1; k < xs.length; q = k++) {
+        const ya = ys[q], yb = ys[k];
+        if ((ya <= yc && yb > yc) || (yb <= yc && ya > yc)) cr.push(xs[q] + (yc - ya) * (xs[k] - xs[q]) / (yb - ya));
+      }
+      cr.sort((a, b) => a - b);
+      for (let t = 0; t + 1 < cr.length; t += 2) {
+        const iA = Math.max(0, Math.ceil(cr[t] / c - 0.5) + pad), iB = Math.min(nx - 1, Math.ceil(cr[t + 1] / c - 0.5) + pad - 1);
+        for (let i = iA; i <= iB; i++) m[j * nx + i] = 1;
+      }
+    }
+  }
+  const win = (src, all, rd) => {   // 四角い窓（半径 rd 升）: all = false は、窓にひとつでも 1 があれば 1（ふくらませる）。all = true は、窓が全部 1 のときだけ 1（細らせる）。横 → 縦の 2 回
+    const pass = (a, horiz) => {
+      const out = new Uint8Array(nx * ny), len = horiz ? nx : ny, cnt = horiz ? ny : nx, stride = horiz ? 1 : nx, step = horiz ? nx : 1, pre = new Int32Array(len + 1);
+      for (let u = 0; u < cnt; u++) {
+        const base = u * step;
+        for (let i = 0; i < len; i++) pre[i + 1] = pre[i] + a[base + i * stride];
+        for (let i = 0; i < len; i++) {
+          const lo = i - rd, hi = i + rd;
+          out[base + i * stride] = all ? (lo >= 0 && hi < len && pre[hi + 1] - pre[lo] === 2 * rd + 1 ? 1 : 0) : (pre[Math.min(len, hi + 1)] - pre[Math.max(0, lo)] > 0 ? 1 : 0);
+        }
+      }
+      return out;
+    };
+    return pass(pass(src, true), false);
+  };
+  m = win(m, false, rad);
+  {   // 外から届かない空きを埋める（囲まれた道・庭・池のまわり）。縁は pad 升ぶんの空きなので、左上の角から外の空きをたどれる
+    const seen = new Uint8Array(nx * ny), st = [0];
+    seen[0] = 1;
+    while (st.length) {
+      const p = st.pop(), i = p % nx, j = (p - i) / nx;
+      for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const a = i + di, b = j + dj;
+        if (a < 0 || b < 0 || a >= nx || b >= ny) continue;
+        const q = b * nx + a;
+        if (seen[q] || m[q]) continue;
+        seen[q] = 1; st.push(q);
+      }
+    }
+    for (let p = 0; p < m.length; p++) if (!seen[p]) m[p] = 1;
+  }
+  m = win(m, true, rad);
+  {   // 幅の細い筋（水路・細い道の筆）は、ちぎれた小さな輪になるので外す。外すと何も残らない図面は、そのまま
+    const o = win(win(m, true, 1), false, 1);
+    if (o.some(v => v)) m = o;
+  }
+  const trace = m => {   // 塗った升の外周を、輪にする
+    const F = new Float32Array(nx * ny);   // 3×3 の平均でぼかして、0.5 の等高線を線形補間で取る（升目のぎざぎざを小さくする）
+    for (let j = 1; j < ny - 1; j++) for (let i = 1; i < nx - 1; i++) {
+      let t = 0;
+      for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) t += m[(j + b) * nx + i + a];
+      F[j * nx + i] = t / 9;
+    }
+    const segs = [], adj = new Map();
+    const hId = (i, j) => (j * nx + i) * 2, vId = (i, j) => (j * nx + i) * 2 + 1;   // 升の中心どうしを結ぶ辺（横・縦）の番号
+    const ptOf = id => { const t = id % 2, q = (id - t) / 2, i = q % nx, j = (q - i) / nx, a = F[q], b = t ? F[q + nx] : F[q + 1], f = (0.5 - a) / (b - a); return t ? [i, j + f] : [i + f, j]; };
+    const link = (u, v) => { const k = segs.length; segs.push([u, v]); for (const id of [u, v]) { const l = adj.get(id); if (l) l.push(k); else adj.set(id, [k]); } };
+    for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+      const a = F[j * nx + i] >= 0.5, b = F[j * nx + i + 1] >= 0.5, cc = F[(j + 1) * nx + i + 1] >= 0.5, d = F[(j + 1) * nx + i] >= 0.5;
+      const code = (a ? 1 : 0) | (b ? 2 : 0) | (cc ? 4 : 0) | (d ? 8 : 0);
+      if (code === 0 || code === 15) continue;
+      const T = hId(i, j), R = vId(i + 1, j), B = hId(i, j + 1), L = vId(i, j);   // 4 つの角（左上・右上・右下・左下）の内外で、等高線が通る辺を決める
+      switch (code) {
+        case 1: case 14: link(T, L); break;
+        case 2: case 13: link(T, R); break;
+        case 3: case 12: link(L, R); break;
+        case 4: case 11: link(R, B); break;
+        case 6: case 9: link(T, B); break;
+        case 7: case 8: link(L, B); break;
+        case 5: case 10: {   // 対角の 2 つだけが内: 4 つの平均が内なら内どうしをつなぐ
+          const mid = (F[j * nx + i] + F[j * nx + i + 1] + F[(j + 1) * nx + i + 1] + F[(j + 1) * nx + i]) / 4 >= 0.5;
+          if ((code === 5) === mid) { link(T, R); link(L, B); } else { link(T, L); link(R, B); }
+          break;
+        }
+      }
+    }
+    const used = new Uint8Array(segs.length), loops = [];
+    for (let s0 = 0; s0 < segs.length; s0++) {   // 線分をつないで輪にする
+      if (used[s0]) continue;
+      const pts = [];
+      let cur = segs[s0][0], k = s0;
+      for (;;) {
+        used[k] = 1; pts.push(cur);
+        const nxt = segs[k][0] === cur ? segs[k][1] : segs[k][0], k2 = adj.get(nxt).find(x => !used[x]);
+        cur = nxt;
+        if (k2 === undefined) break;
+        k = k2;
+      }
+      if (pts.length < 3) continue;
+      const np = pts.length;
+      let xy = new Float64Array(np * 2);
+      pts.forEach((id, q) => { const [gi, gj] = ptOf(id); xy[2 * q] = (gi - pad + 0.5) * c; xy[2 * q + 1] = (gj - pad + 0.5) * c; });
+      for (let it = 0; it < 2; it++) {   // 升目のぎざぎざをならす（両隣との平均）
+        const cp = xy; xy = new Float64Array(np * 2);
+        for (let q = 0; q < np; q++) { const a = (q + np - 1) % np, b = (q + 1) % np; xy[2 * q] = (cp[2 * a] + 2 * cp[2 * q] + cp[2 * b]) / 4; xy[2 * q + 1] = (cp[2 * a + 1] + 2 * cp[2 * q + 1] + cp[2 * b + 1]) / 4; }
+      }
+      let ar = 0;
+      for (let q = 0; q < np; q++) { const b = (q + 1) % np; ar += xy[2 * q] * xy[2 * b + 1] - xy[2 * b] * xy[2 * q + 1]; }
+      const out = new Float64Array(np * 2 + 2);
+      for (let q = 0; q < np; q++) { out[2 * q] = w + xy[2 * q] / kx; out[2 * q + 1] = s + xy[2 * q + 1] / ky; }
+      out[2 * np] = out[0]; out[2 * np + 1] = out[1];
+      out.area = Math.abs(ar) / 2;
+      loops.push(out);
+    }
+    return loops;
+  };
+  let loops = trace(m);
+  if (!loops.length) loops = trace(win(m, false, 1));   // 筋が細すぎてぼかすと消えるとき（升 1 つぶんの幅）は、1 升ふくらませて取る
+  const big = Math.max(0, ...loops.map(l => l.area));
+  return loops.filter(l => l.area >= FRAME_MIN_AREA_M2 || l.area === big);   // 小さな輪（400 m² 未満）は落とす。ただし、いちばん大きい輪は必ず残す
+}
+function sheetFrames(d, sheet) {   // 図面 sheet の最外枠（輪の並び）。図面ごとに 1 回だけ作って控える（目印・角度・倍率を変えるとデータが作り直されるので、控えも作り直しになる）
+  if (!d.frames) d.frames = new Map();
+  let l = d.frames.get(sheet);
+  if (!l) {
+    const rings = [];
+    for (const f of d.feats) if (f.s === sheet) for (const r of f.rings) rings.push(r);
+    d.frames.set(sheet, l = frameLoops(rings));
+  }
+  return l;
+}
 const PARCEL_STROKE = "rgba(178,52,32,0.75)", PARCEL_FILL = "rgba(178,52,32,0.07)", PARCEL_STROKE_OTHER = "rgba(120,120,120,0.55)";
 const PARCEL_STROKE_NOANCHOR = "rgba(224,112,0,0.95)", PARCEL_FILL_NOANCHOR = "rgba(224,112,0,0.08)", PARCEL_DASH = [5, 3];   // 位置合わせの間だけ: 目印のない図面の筆は、橙の破線（目印のある図面と見分ける）
 const PARCEL_FONT = "11px -apple-system, 'Hiragino Sans', sans-serif";
 // 描く（canvas の ctx に）。ids: 描く筆の番号、toPx(緯度, 経度) → [x, y]（canvas の中の画素）、o: { labels, zoom }。描いた筆の数を返す
 // 番号は、筆の枠（画素）が文字より大きいものだけ。枠が潰れた筆（代表点だけ）は、十分寄った（PARCEL_LABEL_ZOOM + 1 以上）ときだけ
 // 数字でない地番（道・水など、数字で始まらないもの。is_numeric_chiban = false）は、枠を薄くして、番号は出さない
-// o.unanchored: 位置合わせの間。目印のない図面（図面番号のある筆で、その図面に目印が無い）の筆を、橙の破線で。o.hideSheet: 合わせ中の図面（画面に固定の枠で見せるので、地図の上の枠は出さない）
+// o.frames: 位置合わせの間。各図面の最外枠を緑で。o.unanchored: 位置合わせの間。目印のない図面（図面番号のある筆で、その図面に目印が無い）の筆を、橙の破線で。o.hideSheet: 合わせ中の図面（画面に固定の枠で見せるので、地図の上の枠は出さない）
 function drawParcels(ctx, d, ids, toPx, o) {
   ctx.lineJoin = "round"; ctx.lineWidth = 1;
   const px = [];
@@ -2340,6 +2488,23 @@ function drawParcels(ctx, d, ids, toPx, o) {
     px.push([i, x0, x1, y0, y1]);
   }
   if (o.unanchored) ctx.setLineDash([]);
+  if (o.frames) {   // 位置合わせの間: 映っている筆のある図面の最外枠（合わせ中の図面は、画面に固定の枠のほうで出す）
+    const seen = new Set(), sheets = [];
+    for (const [i] of px) {
+      const sh = d.feats[i].s;
+      if (!sh || seen.has(sh)) continue;
+      seen.add(sh);
+      sheets.push(sheetFrames(d, sh).map(l => { const a = []; for (let k = 0; k < l.length; k += 2) a.push(toPx(l[k + 1], l[k])); return a; }));   // 図面ごとの輪を、画素にしておく（白と緑で 2 回描くので、変換は 1 回だけ）
+    }
+    for (const [col, wd] of [[PARCEL_FRAME_CASE, 6], [PARCEL_FRAME, 3]]) {   // 白の縁取りを全図面ぶん先に、そのあとに緑（隣の図面の白が、先に描いた緑を薄くしないように）
+      for (const loops of sheets) {
+        ctx.beginPath();
+        for (const a of loops) { a.forEach((q, k) => { if (k === 0) ctx.moveTo(q[0], q[1]); else ctx.lineTo(q[0], q[1]); }); ctx.closePath(); }
+        ctx.strokeStyle = col; ctx.lineWidth = wd; ctx.stroke();
+      }
+    }
+    ctx.lineWidth = 1;
+  }
   if (!o.labels) return px.length;
   ctx.font = PARCEL_FONT; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineWidth = 3; ctx.lineJoin = "round";
   for (const [i, x0, x1, y0, y1] of px) {
@@ -2400,7 +2565,7 @@ function renderParcelCanvas(ov) {   // 画面より半分ずつ広い範囲に�
   const toPx = (la, lo) => { const p = proj.fromLatLngToDivPixel(new google.maps.LatLng(la, lo)); return [p.x - left, p.y - top]; };
   let n = 0;   // 映っている筆の数（合わせ中の図面を隠していても数える: 全部隠れても、目印のひし形と出典は出し続ける）
   const hideSheet = align && align.phase === "fit" ? align.fix.f.s : "";   // 合わせ中の図面は、画面に固定の枠で見せる
-  for (const d of sets) { const ids = queryParcels(d, west, south, east, north); drawParcels(ctx, d, ids, toPx, { labels: z >= PARCEL_LABEL_ZOOM, zoom: z, unanchored: !!align, hideSheet }); n += ids.length; }
+  for (const d of sets) { const ids = queryParcels(d, west, south, east, north); drawParcels(ctx, d, ids, toPx, { labels: z >= PARCEL_LABEL_ZOOM, zoom: z, unanchored: !!align, hideSheet, frames: !!align }); n += ids.length; }
   if (align && parcelIdx) drawAnchorMarks(ctx, toPx, parcelIdx.anchors);
   cv.style.display = n ? "" : "none";
   setParcelDrawn(n);
@@ -2658,7 +2823,7 @@ function alignDrawHit() {   // 選び中: 十字の下の筆の枠を、地図�
 function alignGhost() {   // 合わせ中: 筆の枠（画面に固定。原点 = 十字）。倍率が変わったときだけ道を作り直す
   const g = $("ghost"), z = map && map.getZoom();
   if (!align || align.phase !== "fit" || typeof z !== "number") { g.hidden = true; return; }
-  if (align.gz !== z) { $("ghostPath").setAttribute("d", ghostPath(align.fix.f, z)); $("ghostSheet").setAttribute("d", align.fix.mates.map(m => ghostPath(m, z, align.fix.f)).join("")); $("ghostNo").textContent = align.fix.f.c; align.gz = z; }
+  if (align.gz !== z) { $("ghostPath").setAttribute("d", ghostPath(align.fix.f, z)); $("ghostSheet").setAttribute("d", align.fix.mates.map(m => ghostPath(m, z, align.fix.f)).join("")); const fr = align.fix.f.s ? ghostPath({ rings: sheetFrames(align.fix.d, align.fix.f.s) }, z, align.fix.f) : ""; $("ghostFrameBg").setAttribute("d", fr); $("ghostFrame").setAttribute("d", fr); $("ghostNo").textContent = align.fix.f.c; align.gz = z; }
   $("ghostRot").setAttribute("transform", "rotate(" + (align.rd || 0) + ")" + (align.sd ? " scale(" + alignScaleRel() + ")" : ""));   // 枠を、十字（原点）のまわりに回し、拡大縮小する（SVG の正は右まわり）
   g.hidden = false;
 }
