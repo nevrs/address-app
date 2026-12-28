@@ -105,8 +105,9 @@
   #alignbar .nudge { gap: 4px; }
   #alignbar .nudge button { font-size: 20px; padding: 0 2px; }
   #alignbar #alignGo, #alignbar #alignOk { flex: 2; }
-  #alignbar #alignGoogle { flex: 1.3; }
-  #alignbar #alignNext, #alignbar #alignGoogle { font-size: 15px; padding: 0 2px; white-space: nowrap; }
+  #alignbar #alignBack, #alignbar #alignGmap { font-size: 15px; padding: 0 2px; white-space: nowrap; }
+  #alignbar #alignGmap { flex: 1.5; }
+  #alignbar button.on { background: #e8f0fe; border-color: #1a73e8; }
   #alignTop #alignCancel { flex: none; min-height: 40px; padding: 0 14px; font-size: 15px; }
   #alignTop .set button { min-height: 38px; font-size: 14px; }
   #alignbar button.primary { color: #fff; background: #1a73e8; border-color: #1a73e8; }
@@ -162,11 +163,11 @@
 <div id="candDbg" hidden></div>
 <div id="toast" hidden role="status"></div>
 <div id="cross" hidden></div>
-<div id="ghost" hidden aria-hidden="true"><svg width="1" height="1" style="position:absolute;left:0;top:0;overflow:visible"><g id="ghostRot"><path id="ghostFrameBg" fill="none" stroke="rgba(255,255,255,.85)" stroke-width="6" stroke-linejoin="round"></path><path id="ghostFrame" fill="none" stroke="rgb(0,150,60)" stroke-width="3" stroke-linejoin="round"></path><path id="ghostSheet" fill="none" stroke="rgba(26,115,232,.55)" stroke-width="1" stroke-linejoin="round"></path><path id="ghostPath" fill="rgba(26,115,232,.10)" stroke="#1a73e8" stroke-width="2" stroke-linejoin="round" fill-rule="evenodd"></path></g><text id="ghostNo" x="8" y="-8" style="font:700 13px -apple-system,sans-serif;fill:#0b57d0;stroke:#fff;stroke-width:3px;paint-order:stroke"></text></svg></div>
+<div id="ghost" hidden aria-hidden="true"><svg width="1" height="1" style="position:absolute;left:0;top:0;overflow:visible"><g id="ghostRot"><path id="ghostFrameBg" fill="none" stroke="rgba(255,255,255,.85)" stroke-width="6" stroke-linejoin="round"></path><path id="ghostFrame" fill="none" stroke="rgb(0,150,60)" stroke-width="3" stroke-linejoin="round"></path><path id="ghostSheet" fill="none" stroke="rgba(26,115,232,.55)" stroke-width="1" stroke-linejoin="round"></path><path id="ghostPath" fill="rgba(26,115,232,.10)" stroke="#1a73e8" stroke-width="2" stroke-linejoin="round" fill-rule="evenodd"></path></g><path id="ghostGmapBg" fill="none" stroke="rgba(255,255,255,.85)" stroke-width="6" stroke-linecap="round"></path><path id="ghostGmapLine" fill="none" stroke="#1a73e8" stroke-width="2.5" stroke-dasharray="7 5"></path><path id="ghostGmapRing" fill="none" stroke="#1a73e8" stroke-width="3" stroke-linecap="round"></path><text id="ghostNo" x="8" y="-8" style="font:700 13px -apple-system,sans-serif;fill:#0b57d0;stroke:#fff;stroke-width:3px;paint-order:stroke"></text></svg></div>
 <div id="alignbar" hidden>
   <div id="alignTop"><div class="trow"><div id="alignInfo"></div><button id="alignCancel" type="button">やめる</button></div><div id="alignSet" class="trow set" hidden><button id="nudgeStep" type="button" title="動かす幅を替える">1 画素</button><button id="rotStep" type="button" title="回す角度を替える">1°</button><button id="scaleStep" type="button" title="拡大・縮小の幅を替える">1%</button><button id="rotScope" type="button" title="回転・縮尺を保存する範囲を替える">全図面</button></div></div>
   <div id="alignNudge" class="arow nudge" hidden><button id="nudgeL" type="button" title="枠を左へ">◀</button><button id="nudgeU" type="button" title="枠を上へ">▲</button><button id="nudgeD" type="button" title="枠を下へ">▼</button><button id="nudgeR" type="button" title="枠を右へ">▶</button><button id="rotL" type="button" title="枠を左まわりに回す">↺</button><button id="rotR" type="button" title="枠を右まわりに回す">↻</button><button id="scaleM" type="button" title="枠を縮小する">－</button><button id="scaleP" type="button" title="枠を拡大する">＋</button></div>
-  <div class="arow"><button id="alignNext" type="button" title="目印のない図面へ行く">次の図面</button><button id="alignGoogle" type="button" title="Google に十字の位置の住所を聞いて、同じ番地の筆へ移る">Google照合</button><button id="alignGo" type="button" class="primary" hidden>この筆を合わせる</button><button id="alignBack" type="button" hidden>選び直す</button><button id="alignOk" type="button" class="primary" hidden>決定</button></div>
+  <div class="arow"><button id="alignNext" type="button" title="目印のない図面へ行く">次の図面</button><button id="alignGo" type="button" class="primary" hidden>この筆を合わせる</button><button id="alignBack" type="button" hidden>選び直す</button><button id="alignGmap" type="button" hidden title="Google に、この番地の位置を聞いて、十字からの青い線で見せる">Gmapガイド</button><button id="alignOk" type="button" class="primary" hidden>決定</button></div>
 </div>
 <div id="pickbar" hidden><span id="pickText"></span><button id="pickMove" type="button" title="動かす">移</button><button id="pickClose" type="button" title="選びを解く">✕</button><button id="pickOk" type="button" hidden>決定</button><button id="pickCancel" type="button" hidden>やめる</button></div>
 <div id="undo" hidden><span id="undoText"></span><button id="undoBtn" type="button">元に戻す</button></div>
@@ -423,17 +424,6 @@ async function reverseGeocodeFull(lat, lng) {   // {address, comps, loc, locType
 }
 async function reverseGeocode(lat, lng) {
   return (await reverseGeocodeFull(lat, lng)).address;
-}
-async function googleAddressesAt(lat, lng) {   // 位置合わせの「Google照合」用: その位置の住所の答えを、見出しに選ぶ答えを先頭に、残りを位置の近い順に並べる（cleanAddr 済み・重複なし）。答えなしは []。失敗は投げる（上限は e.code が OVER_QUERY_LIMIT）
-  let results;
-  try { ({ results } = await geocodeCounted({ location: { lat, lng }, language: "ja", region: "jp" })); }
-  catch (e) { if (e && e.code === "ZERO_RESULTS") return []; throw e; }
-  const q = { lat, lng }, first = pickCandidate(results, q);
-  if (!first) return [];
-  const rest = results.filter(r => r !== first).map(r => ({ r, m: locOf(r) ? dist(q, locOf(r)) : Infinity })).sort((a, b) => a.m - b.m).map(x => x.r);
-  const out = [];
-  for (const r of [first, ...rest]) { const a = cleanAddr(r.formatted_address); if (a && !out.includes(a)) out.push(a); }
-  return out;
 }
 
 // ---- usage: Google への問い合わせの数え（地図の左上に出す） ----
@@ -2825,6 +2815,15 @@ function alignGhost() {   // 合わせ中: 筆の枠（画面に固定。原点 
   if (!align || align.phase !== "fit" || typeof z !== "number") { g.hidden = true; return; }
   if (align.gz !== z) { $("ghostPath").setAttribute("d", ghostPath(align.fix.f, z)); $("ghostSheet").setAttribute("d", align.fix.mates.map(m => ghostPath(m, z, align.fix.f)).join("")); const fr = align.fix.f.s ? ghostPath({ rings: sheetFrames(align.fix.d, align.fix.f.s) }, z, align.fix.f) : ""; $("ghostFrameBg").setAttribute("d", fr); $("ghostFrame").setAttribute("d", fr); $("ghostNo").textContent = align.fix.f.c; align.gz = z; }
   $("ghostRot").setAttribute("transform", "rotate(" + (align.rd || 0) + ")" + (align.sd ? " scale(" + alignScaleRel() + ")" : ""));   // 枠を、十字（原点）のまわりに回し、拡大縮小する（SVG の正は右まわり）
+  const gc = map.getCenter();
+  let gl = "", gr = "", gb = "";
+  if (align.gmOn && align.gm && gc) {   // Google の、この番地の位置（地図に固定）を、十字（原点）からの破線と、位置の輪で。地図を動かすたびに引き直す
+    const o = mercPx(gc.lat(), gc.lng(), z), p = mercPx(align.gm.lat, align.gm.lng, z), x = (p[0] - o[0]).toFixed(1), y = (p[1] - o[1]).toFixed(1), R = 9, L = 16;
+    gl = "M0 0L" + x + " " + y;
+    gr = "M" + (p[0] - o[0] - R).toFixed(1) + " " + y + "a" + R + " " + R + " 0 1 0 " + 2 * R + " 0a" + R + " " + R + " 0 1 0 " + -2 * R + " 0M" + (p[0] - o[0] - L).toFixed(1) + " " + y + "h" + 2 * L + "M" + x + " " + (p[1] - o[1] - L).toFixed(1) + "v" + 2 * L;
+    gb = gl + gr;
+  }
+  $("ghostGmapLine").setAttribute("d", gl); $("ghostGmapRing").setAttribute("d", gr); $("ghostGmapBg").setAttribute("d", gb);
   g.hidden = false;
 }
 function alignScaleRel() {   // 画面の枠を作ったときの倍率から見た、いまの拡大縮小の比（枠を作った倍率 → 保存する倍率）
@@ -2846,6 +2845,7 @@ function alignRender() {   // 画面の下の帯: 字は 1〜2 行だけ（ス�
     const f = align.fix.f;
     parts.push(f.c + "　元から " + offsetText(f.rla, f.rlo, c.lat(), c.lng()));
     if (align.fix.ex) parts.push("目印から " + offsetText(align.fix.ex.lat, align.fix.ex.lng, c.lat(), c.lng()));
+    if (align.gmOn && align.gm) parts.push("Gmapまで " + Math.round(metersBetween(c.lat(), c.lng(), align.gm.lat, align.gm.lng)) + " m");
     if (f.s) {
       const saved = rotParts(align.fix.d.rot, f.s, align.ra).scope;   // 画面の枠を作ったときの角度
       if (saved || align.rd) parts.push("角度 " + degText(saved) + (align.rd ? " → " + degText(normDeg(saved + align.rd)) : ""));
@@ -2856,9 +2856,10 @@ function alignRender() {   // 画面の下の帯: 字は 1〜2 行だけ（ス�
   if (align.err) parts.push(align.err);
   $("alignInfo").textContent = parts.join("　");
   $("alignNudge").hidden = pick; $("alignSet").hidden = pick;
-  $("alignNext").hidden = !pick; $("alignGoogle").hidden = !pick; $("alignGo").hidden = !pick; $("alignOk").hidden = pick; $("alignBack").hidden = pick;
-  $("alignNext").disabled = align.busy || !!align.asking || parcelLoading() || !alignSets().length;
-  $("alignGoogle").disabled = align.busy || !!align.asking || !map;
+  $("alignNext").hidden = !pick; $("alignGo").hidden = !pick; $("alignOk").hidden = pick; $("alignBack").hidden = pick; $("alignGmap").hidden = pick;
+  $("alignNext").disabled = align.busy || parcelLoading() || !alignSets().length;
+  $("alignGmap").disabled = align.busy || !!align.gmAsking || !map;
+  $("alignGmap").className = align.gmOn ? "on" : "";   // 出している間は、色を付ける
   $("alignGo").disabled = !align.hit || align.busy;
   $("alignOk").disabled = align.busy; $("alignBack").disabled = align.busy; $("alignCancel").disabled = align.busy;
   const noRot = !pick && !align.fix.f.s;
@@ -2950,7 +2951,7 @@ function alignNextPick(c) {   // 読み込み済みの地区で、目印のな�
   return null;
 }
 function alignNext() {   // 「次の目印のない図面へ」: 地図の中心に近い、目印のない図面の、中心あたりの筆へ十字を持っていく。行った図面は飛ばす（全部行ったら、最初から）
-  if (!align || align.phase !== "pick" || align.busy || align.asking || !map || parcelLoading() || !alignSets().length) return;   // Google に聞いている最中（答えが戻ると地図を引き戻す）・地区を読み込んでいる最中・まだ無いあいだは押せない（読み込めた分だけで数えて、行った図面の記憶を消したり、「無い」と誤って断らないため）
+  if (!align || align.phase !== "pick" || align.busy || !map || parcelLoading() || !alignSets().length) return;   // 地区を読み込んでいる最中・まだ無いあいだは押せない（読み込めた分だけで数えて、行った図面の記憶を消したり、「無い」と誤って断らないため）
   const c = map.getCenter();
   if (!c) return;
   let r = alignNextPick(c);
@@ -2961,54 +2962,35 @@ function alignNext() {   // 「次の目印のない図面へ」: 地図の中�
   map.setCenter({ lat: r.f.la, lng: r.f.lo });
   if (map.getZoom() < PARCEL_LABEL_ZOOM) map.setZoom(PARCEL_LABEL_ZOOM + 1);
 }
-const ALIGN_GOOGLE_TRIES = 4;   // 「Google照合」で、筆データに当たるまで試す答えの数（番地で終わる答えだけ数える）
-const ALIGN_GOOGLE_MS = 15000;   // Google の答えを待つ上限。返らないままだと、［Google照合］が押せないままになる
-const ALIGN_GOOGLE_MOVED_M = 30;   // 聞いたあとに、十字がこれより動いていたら（地図を動かした）、答えは使わない
-function alignMoved(q) { const c = map && map.getCenter(); return !c || metersBetween(c.lat(), c.lng(), q.lat, q.lng) > ALIGN_GOOGLE_MOVED_M; }
-function alignAskEnd(me, msg) { me.asking = false; if (align === me) { me.err = msg; alignRender(); } }   // 聞き終わり。やめた・次へ進んだあと（align が別物）は、何も出さない
-async function alignGoogleMatch() {   // 選び中の「Google照合」: 十字の位置（本物の場所に置く）の住所を Google に聞き、同じ番地の筆（筆データ。位置はずれていてよい）へ地図を移して、選べるようにする。移すのは、十字から 500 m 以内の筆だけ（目印にできる範囲）
-  if (!align || align.phase !== "pick" || align.busy || align.asking || !map) return;
-  const me = align, c = map.getCenter();
-  if (!c) return;
-  const q = { lat: c.lat(), lng: c.lng() };
-  me.asking = true; me.err = "Google に聞いている…"; alignRender();
-  let addrs;
-  try { addrs = await raceTimeout(googleAddressesAt(q.lat, q.lng), ALIGN_GOOGLE_MS); }
-  catch (e) { alignAskEnd(me, e && e.code === "OVER_QUERY_LIMIT" ? "Google が上限を返した（今日はもう聞けない）" : "Google に聞けなかった" + (e && e.code ? "（" + e.code + "）" : "")); return; }
-  if (align !== me) { me.asking = false; return; }
-  if (!addrs) { alignAskEnd(me, "Google の答えが来ない（もう一度押す）"); return; }
-  if (!addrs.length) { alignAskEnd(me, "Google の答えなし"); return; }
-  let exact = null, near = null, lot0 = "", farM = Infinity, farLot = "", tried = 0, loadErr = null;
-  try {
-    for (const a of addrs) {
-      const t = lotTailFull(a);
-      if (!t) continue;
-      if (tried++ >= ALIGN_GOOGLE_TRIES) break;
-      if (!lot0) lot0 = t.lot;
-      const r = await parcelLookup(a);
-      if (align !== me) { me.asking = false; return; }
-      if (!r) continue;
-      let best = null;
-      for (const row of r.rows) {
-        const m = metersBetween(row.f.rla, row.f.rlo, q.lat, q.lng);   // 元のデータの位置から（目印にできるかの縛りと同じ測り方）
-        if (m < farM) { farM = m; farLot = t.lot; }
-        if (m <= PARCEL_ANCHOR_MAX_M && (!best || m < best.m)) best = { row, m, kind: r.kind, lot: t.lot };
-      }
-      if (!best) continue;
-      if (best.kind === "exact") { exact = best; break; }
-      if (!near) near = best;
-    }
-  } catch (e) { loadErr = e; }   // 途中で読めなくなっても、それまでに見つけた筆があれば使う
-  if (align !== me) { me.asking = false; return; }
-  if (alignMoved(q)) { alignAskEnd(me, "地図を動かしたので、答えは使わなかった（もう一度押す）"); return; }
-  const pick = exact || near;
-  if (!pick && loadErr) { alignAskEnd(me, "筆データを読めなかった: " + anchorErr(loadErr)); return; }
-  if (!pick) { alignAskEnd(me, !lot0 ? "Google の答えに番地が無い: " + addrs[0] : farM < Infinity ? "Google の答え " + farLot + " の筆は、十字から " + Math.round(farM) + " m 離れている（" + PARCEL_ANCHOR_MAX_M + " m まで）" : "Google の答え " + lot0 + " と同じ番地の筆は、筆データに無い"); return; }
-  const f = pick.row.f;
-  map.setCenter({ lat: f.la, lng: f.lo });
-  if (map.getZoom() < PARCEL_LABEL_ZOOM) map.setZoom(PARCEL_LABEL_ZOOM + 1);
-  const h = parcelAt(alignSets(), f.la, f.lo);
-  alignAskEnd(me, (exact ? "Google の答え → " + f.a + " " + f.c + " の筆へ移った" : "Google の答えは " + pick.lot + "。同じ番地は無く、近い番地 " + f.c + " の筆へ移った") + (h && h.f === f ? "" : "。十字を置いても選ばれない筆なので、近くを動かして選ぶ"));
+const ALIGN_GMAP_MS = 15000;   // Google の答えを待つ上限。返らないままだと、［Gmapガイド］が押せないままになる
+function gmapQuery(d, f) { return (d.prefix || "") + parcelBase(f.a) + f.c; }   // Google に聞く住所: 市区（データの出典欄）＋町名（「大字」と（ ）の補足を除く）＋地番
+function gmapEnd(me, msg) { me.gmAsking = false; if (align === me) { me.err = msg; alignRender(); } }   // 聞き終わり。やめた・選び直したあと（align が別物）は、何も出さない
+async function alignGmap() {   // 合わせ中の「Gmapガイド」: 合わせている筆の住所を Google に聞き、Google の地図での、その番地の位置を、十字からの破線と輪で出す（図面と実際の地図を合わせる手がかり）。もう一度押すと消す。使うのは、元のデータの位置から 500 m 以内の答えだけ（目印にできる範囲）。答えは、この画面の間だけ持つ（保存しない）
+  if (!align || align.phase !== "fit" || align.busy || align.gmAsking || !map) return;
+  const me = align;
+  if (me.gmOn) { me.gmOn = false; me.err = ""; alignRender(); return; }
+  if (me.gm) { me.gmOn = true; me.err = ""; alignRender(); return; }   // 聞いてある（この筆の分は、同じ答えをまた使う。聞き直すのは、選び直したあと）
+  const { d, f } = me.fix;
+  me.gmAsking = true; me.err = "Google に聞いている…"; alignRender();
+  let r;
+  try { r = await raceTimeout(geocodeCounted({ address: gmapQuery(d, f), region: "jp", language: "ja", componentRestrictions: { country: "JP" } }), ALIGN_GMAP_MS); }
+  catch (e) {
+    if (e && e.code === "ZERO_RESULTS") r = { results: [] };
+    else { gmapEnd(me, e && e.code === "OVER_QUERY_LIMIT" ? "Google が上限を返した（今日はもう聞けない）" : "Google に聞けなかった" + (e && e.code ? "（" + e.code + "）" : "")); return; }
+  }
+  if (!r) { gmapEnd(me, "Google の答えが来ない（もう一度押す）"); return; }
+  let best = null, far = Infinity, same = false;
+  for (const x of (r && r.results) || []) {
+    const t = lotTailFull(x.formatted_address || ""), p = locOf(x);
+    if (!p || !t || t.lot !== f.c) continue;   // 番地まで出ていない答え（町だけ・道だけ）は、位置の手がかりにならない
+    same = true;
+    const m = metersBetween(f.rla, f.rlo, p.lat, p.lng);
+    if (m < far) far = m;
+    if (m <= PARCEL_ANCHOR_MAX_M && (!best || m < best.m)) best = { p, m };
+  }
+  if (!best) { gmapEnd(me, same ? "Google の " + f.c + " は、元の位置から " + Math.round(far) + " m 離れている（" + PARCEL_ANCHOR_MAX_M + " m まで）" : "Google は " + f.c + " の位置を答えない（番地まで出ない）"); return; }
+  me.gm = { lat: best.p.lat, lng: best.p.lng }; me.gmOn = true;
+  gmapEnd(me, "");
 }
 function alignRotate(dir) {   // ↺（dir = -1）・↻（+1）: 画面に固定の枠を、十字のまわりに 1 歩（角度の段）回す。保存は「決定」
   if (!align || align.phase !== "fit" || align.busy || !align.fix.f.s) return;
@@ -3163,7 +3145,7 @@ $("nudgeStep").onclick = () => { if (align) { align.step = (align.step + 1) % AL
 $("rotL").onclick = () => alignRotate(-1);
 $("rotR").onclick = () => alignRotate(1);
 $("rotStep").onclick = () => { if (align) { align.rs = (align.rs + 1) % ALIGN_ROT_STEPS.length; alignRender(); } };
-$("alignGoogle").onclick = () => alignGoogleMatch();
+$("alignGmap").onclick = () => alignGmap();
 $("scaleM").onclick = () => alignScale(-1);
 $("scaleP").onclick = () => alignScale(1);
 $("scaleStep").onclick = () => { if (align) { align.ss = (align.ss + 1) % ALIGN_SCALE_STEPS.length; alignRender(); } };
