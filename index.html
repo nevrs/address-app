@@ -2062,6 +2062,7 @@ const PARCEL_CELL = 0.002;        // 枠を引くための格子の大きさ（�
 const PARCEL_RETRY_MS = 60000;    // 読み込みに失敗したら、この間は引き直さない（地図を動かすたびに通信しない）
 // 距離の方式（図面番号 sheet の無い筆だけ。sheet のある筆は、同じ図面ぜんたいが同じだけ動く: sheetShiftAt）
 const PARCEL_ANCHOR_FLAT_M = 150, PARCEL_ANCHOR_FADE_M = 400, PARCEL_ANCHOR_MAX_M = 500, PARCEL_ANCHOR_BAND_K = 1.6;   // 目印の補正: 150 m 以内は目印と同じだけ動かし、400 m（動かす量が大きいときは、もっと遠く。最大 950 m）で 0 に（なめらかに）。動かす量が大きいと、減らす帯を広げる（帯の幅 ≥ 動かす量 × 1.6。滑らかな減り方の傾きは最大で 1.5 ÷ 帯の幅なので、動かす量が帯の幅の 2/3 を超えると、隣どうしの前後が入れ替わる）。目印の筆が、置いた点から 500 m を超えて離れていたら、その目印は使わない
+const PARCEL_FIT_MIN_M = 100, PARCEL_FIT_K_MIN = 0.5, PARCEL_FIT_K_MAX = 2;   // 図面の当てはめ（目印が 2 つ以上）: 目印の筆の元の位置どうしが、この距離（m）より近いと、当てはめない（数 m の置き間違いが、角度・縮尺に大きく効く: 2 点 40 m で、角度 約 6°・縮尺 約 10 %）。当てはめた倍率が 0.5〜2 の外でも、当てはめない（置き間違いのしるし）
 const PARCEL_SHEET_SOFT_M = 20;   // 同じ図面に目印が複数あるときの重み（1 ÷ (距離² + これ²)）の、なだらかさ（m）。目印のすぐそばで 0 割りにならず、近い目印を強く引き寄せるが、数 m の置き間違いで 1 つの筆だけ不自然に動くことも避ける
 const PARCEL_FETCH_MS = 60000;    // 1 ファイルの読み込み（通信と本文の受け取り）の時間切れ。返らない通信で待ち続けない
 const PARCEL_DB_MS = 3000;        // 控えの置き場（IndexedDB）が開かないまま返らないときは、控えなしで進む
@@ -2203,7 +2204,7 @@ function sheetShiftAt(list, la, lo) {   // 同じ図面の目印（{ la, lo, dlo
   }
   return [dlo / sw, dla / sw];
 }
-function buildParcels(gj, anchors, rot, scl) {   // GeoJSON → { feats, grid, bbox, prefix, anchored, sheets, sheetsAnch, sheetAnch, rot, scl }。枠は経緯度の並び（Float64Array）で持つ。形の違う筆は捨てる。anchors があれば、筆を平行に動かす（筆ごとに 1 つの量で、形は変えない）: 図面番号のある筆は、同じ図面の目印だけで（目印のある図面は、図面ぜんたいが動く。目印の無い図面は動かない）、図面番号の無い筆は、従来どおり目印からの距離で
+function buildParcels(gj, anchors, rot, scl) {   // GeoJSON → { feats, grid, bbox, prefix, anchored, sheets, sheetsAnch, sheetAnch, fits, rot, scl }。枠は経緯度の並び（Float64Array）で持つ。形の違う筆は捨てる。anchors があれば、筆を動かす（形は変えない）: 図面番号のある筆は、同じ図面の目印だけで（目印のある図面は、図面ぜんたいが動く。目印の無い図面は動かない）。目印が 2 つ以上で離れている図面は、目印の全部から、図面を 1 つの塊として当てはめる（sheetFit。角度・縮尺の設定は、その図面では使わない）。それ以外の図面は、図面ごとの角度・縮尺のあと、目印ごとの移動。図面番号の無い筆は、従来どおり目印からの距離で
   if (!gj || !Array.isArray(gj.features)) throw new Error("筆のデータの形が違う");
   const feats = [], grid = new Map();
   let W = 180, S = 90, E = -180, N = -90;
@@ -2231,15 +2232,20 @@ function buildParcels(gj, anchors, rot, scl) {   // GeoJSON → { feats, grid, b
       rings, b: [w, s, e, n]
     });
   }
-  if ((rot && (rot.all || rot.sheets.size)) || (scl && (scl.all !== 1 || scl.sheets.size))) {   // 図面ごとの角度と倍率: 図面の中心（番号のある筆の、元の代表点の平均）のまわりに、図面ぜんたいを回し、拡大縮小する（目印で動かす前）。図面番号の無い筆は動かさない
+  const raw = anchorShifts(feats.map(f => ({ c: f.c, a: f.a, n: f.n, lo: f.rlo, la: f.rla, src: f })), anchors).map(x => ({ ...x, f: x.f.src })), rawBy = new Map(), fits = new Map();   // 目印の筆は、元の位置で探す（角度・縮尺・当てはめに左右されない）。lo / la は元の位置・dlo / dla は元の位置から目印まで
+  for (const x of raw) if (x.f.s) { const l = rawBy.get(x.f.s); if (l) l.push(x); else rawBy.set(x.f.s, [x]); }   // 目印を、筆の図面ごとに分ける（図面番号の無い筆の目印は、距離の方式のまま）
+  for (const [sheet, l] of rawBy) { const ft = sheetFit(l); if (ft) fits.set(sheet, ft); }
+  if (fits.size || (rot && (rot.all || rot.sheets.size)) || (scl && (scl.all !== 1 || scl.sheets.size))) {   // 当てはめる図面は、元の位置から、目印に合わせて動かす。それ以外の図面は、図面ごとの角度と倍率: 図面の中心（番号のある筆の、元の代表点の平均）のまわりに、図面ぜんたいを回し、拡大縮小する（目印で動かす前）。図面番号の無い筆は動かさない
     const cen = new Map();
     for (const f of feats) if (f.s && f.n) { const e = cen.get(f.s) || cen.set(f.s, { la: 0, lo: 0, n: 0 }).get(f.s); e.la += f.rla; e.lo += f.rlo; e.n++; }
     for (const f of feats) {
+      const ft = f.s ? fits.get(f.s) : null;
+      if (ft) { moveFeat(f, fitMover(ft)); continue; }
       const deg = f.s && rot ? rot.all + (rot.sheets.get(f.s) || 0) : 0, k = f.s && scl ? scl.all * (scl.sheets.get(f.s) || 1) : 1, e = cen.get(f.s);
       if ((deg || k !== 1) && e) rotateFeat(f, e.la / e.n, e.lo / e.n, deg, k);
     }
   }
-  const shifts = anchorShifts(feats.map(f => ({ c: f.c, a: f.a, n: f.n, lo: f.rlo, la: f.rla, src: f })), anchors).map(x => ({ ...x, f: x.f.src, lo: x.f.src.lo, la: x.f.src.la, dlo: x.dlo - (x.f.src.lo - x.f.src.rlo), dla: x.dla - (x.f.src.la - x.f.src.rla) })), bySheet = new Map(), fade = [], sheetIds = new Set();   // 目印の筆は、元の位置で探す（角度に左右されない）。動かす量は、角度で回した位置から測る
+  const shifts = raw.filter(x => !fits.has(x.f.s)).map(x => ({ ...x, lo: x.f.lo, la: x.f.la, dlo: x.dlo - (x.f.lo - x.f.rlo), dla: x.dla - (x.f.la - x.f.rla) })), bySheet = new Map(), fade = [], sheetIds = new Set();   // 当てはめた図面の目印は、ここには入れない（もう動かした）。動かす量は、角度で回した位置から測る
   for (const s of shifts) { if (s.f.s) { const l = bySheet.get(s.f.s); if (l) l.push(s); else bySheet.set(s.f.s, [s]); } else fade.push(s); }   // 目印を、筆の図面ごとに分ける（図面番号の無い筆の目印は、距離の方式のまま）
   for (let i = 0; i < feats.length; i++) {
     const f = feats[i];
@@ -2264,7 +2270,7 @@ function buildParcels(gj, anchors, rot, scl) {   // GeoJSON → { feats, grid, b
   }
   const area = gj.metadata && typeof gj.metadata.area === "string" ? gj.metadata.area : "";
   const pm = area.match(/^(.*?)大字/);
-  return { feats, grid, bbox: [W, S, E, N], prefix: pm ? pm[1] : "", anchored: shifts.length, rot: rot || null, scl: scl || null, sheets: sheetIds.size, sheetsAnch: bySheet.size, sheetAnch: new Map([...bySheet].map(([k, v]) => [k, v.length])) };   // prefix: 検索結果の表示に付ける市・区の名前（データの metadata.area の、「大字」より前）。anchored: 使えた目印の数。sheets: 図面の数・sheetsAnch: そのうち目印のある図面の数・sheetAnch: 図面ごとの目印の数
+  return { feats, grid, bbox: [W, S, E, N], prefix: pm ? pm[1] : "", anchored: raw.length, rot: rot || null, scl: scl || null, sheets: sheetIds.size, sheetsAnch: rawBy.size, sheetAnch: new Map([...rawBy].map(([k, v]) => [k, v.length])), fits };   // prefix: 検索結果の表示に付ける市・区の名前（データの metadata.area の、「大字」より前）。anchored: 使えた目印の数。sheets: 図面の数・sheetsAnch: そのうち目印のある図面の数・sheetAnch: 図面ごとの目印の数・fits: 目印から当てはめた図面（図面番号 → sheetFit の答え）
 }
 function queryParcels(d, west, south, east, north) {   // 範囲に重なる筆の番号（重複なし）
   const out = [], seen = new Set();
@@ -2608,8 +2614,8 @@ function renderParcelDlg() {   // 設定の窓の、筆の欄
   if (!cfg) t = "トークンを保存すると使える（データは、同期と同じ非公開のリポから読む）";
   else if (!parcelEnabled()) t = "出さない設定（検索でも使わない）";
   else {
-    const loadedE = [...parcelFiles.values()].filter(e => e.data), loaded = loadedE.length, anch = loadedE.reduce((n, e) => n + (e.data.anchored || 0), 0), shAll = loadedE.reduce((n, e) => n + (e.data.sheets || 0), 0), shAnch = loadedE.reduce((n, e) => n + (e.data.sheetsAnch || 0), 0);
-    t = (parcelIdx ? "目録 " + parcelIdx.files.length + " 地区・位置合わせの目印 " + parcelIdx.anchors.length + " 件" + (parcelIdx.anchorsKnown ? "" : "（目録に目印の欄が無い。古い控えかもしれない）") + (parcelIdx.anchorsSrc === "anchors.json" ? "" : "（anchors.json を読めないので、目録に写した分）") + "・読み込み済み " + loaded + " 地区（目印を使えたのは " + anch + " 件）" + (shAll ? "・図面 " + shAll + " 枚のうち、目印のある図面 " + shAnch + " 枚（目印の無い図面は、元のデータの位置のまま。保存した角度・縮尺があれば、その分だけ回して拡大・縮小する）" : "") : "地図を倍率 " + PARCEL_MIN_ZOOM + " 以上に寄せると、そのあたりの地区を読み込む") + (parcelStatus ? "。読み込みの問題: " + parcelStatus : "");
+    const loadedE = [...parcelFiles.values()].filter(e => e.data), loaded = loadedE.length, anch = loadedE.reduce((n, e) => n + (e.data.anchored || 0), 0), shAll = loadedE.reduce((n, e) => n + (e.data.sheets || 0), 0), shAnch = loadedE.reduce((n, e) => n + (e.data.sheetsAnch || 0), 0), shFit = loadedE.reduce((n, e) => n + (e.data.fits ? e.data.fits.size : 0), 0);
+    t = (parcelIdx ? "目録 " + parcelIdx.files.length + " 地区・位置合わせの目印 " + parcelIdx.anchors.length + " 件" + (parcelIdx.anchorsKnown ? "" : "（目録に目印の欄が無い。古い控えかもしれない）") + (parcelIdx.anchorsSrc === "anchors.json" ? "" : "（anchors.json を読めないので、目録に写した分）") + "・読み込み済み " + loaded + " 地区（目印を使えたのは " + anch + " 件）" + (shAll ? "・図面 " + shAll + " 枚のうち、目印のある図面 " + shAnch + " 枚（目印の無い図面は、元のデータの位置のまま。保存した角度・縮尺があれば、その分だけ回して拡大・縮小する）" + (shFit ? "。うち " + shFit + " 枚は、目印から自動で当てはめ（その図面では、角度・縮尺の設定は使わない）" : "") : "") : "地図を倍率 " + PARCEL_MIN_ZOOM + " 以上に寄せると、そのあたりの地区を読み込む") + (parcelStatus ? "。読み込みの問題: " + parcelStatus : "");
   }
   msg.textContent = t + "\n位置は概略で、数十〜数百 m ずれることがある。番地の並び・枝番の確認用（家の位置の特定には使わない）。地番は土地の番号で、家屋の番号ではない" + (parcelIdx && parcelIdx.creditFull ? "\n" + parcelIdx.creditFull : "");
   renderAnchorList();
@@ -2673,15 +2679,43 @@ function scaleParts(scl, sheet, all) {   // 倍率（parseScale の形。null �
   const a = scl ? scl.all : 1, v = scl ? (scl.sheets.get(sheet) || 1) : 1;
   return all ? { scope: a, other: v } : { scope: v, other: a };
 }
-function rotateFeat(f, la0, lo0, deg, k = 1) {   // 筆（枠・代表点・範囲）を、図面の中心 (la0, lo0) のまわりに、右まわりに deg 度回し、k 倍にする。メートルに直して回す（形は変えない）。元の位置 rlo / rla は変えない
-  const t = deg * Math.PI / 180, cs = Math.cos(t), sn = Math.sin(t), kx = Math.cos(la0 * Math.PI / 180) * 111320, ky = 111320;
-  const rot = (lo, la) => { const x = (lo - lo0) * kx, y = (la - la0) * ky; return [lo0 + k * (x * cs + y * sn) / kx, la0 + k * (-x * sn + y * cs) / ky]; };
+function moveFeat(f, mv) {   // 筆（枠・代表点・範囲）を、mv(経度, 緯度) → [経度, 緯度] で動かす（枠の点は、いまの位置から。代表点は、元の位置 rlo / rla から）。元の位置 rlo / rla は変えない
   let w = 180, s = 90, e = -180, n = -90;
-  for (const r of f.rings) for (let k = 0; k < r.length; k += 2) { const p = rot(r[k], r[k + 1]); r[k] = p[0]; r[k + 1] = p[1]; if (p[0] < w) w = p[0]; if (p[0] > e) e = p[0]; if (p[1] < s) s = p[1]; if (p[1] > n) n = p[1]; }
-  const c = rot(f.rlo, f.rla);
+  for (const r of f.rings) for (let i = 0; i < r.length; i += 2) { const p = mv(r[i], r[i + 1]); r[i] = p[0]; r[i + 1] = p[1]; if (p[0] < w) w = p[0]; if (p[0] > e) e = p[0]; if (p[1] < s) s = p[1]; if (p[1] > n) n = p[1]; }
+  const c = mv(f.rlo, f.rla);
   f.lo = c[0]; f.la = c[1];
   if (!f.rings.length) { w = e = f.lo; s = n = f.la; }
   f.b = [w, s, e, n];
+}
+function rotateFeat(f, la0, lo0, deg, k = 1) {   // 筆（枠・代表点・範囲）を、図面の中心 (la0, lo0) のまわりに、右まわりに deg 度回し、k 倍にする。メートルに直して回す（形は変えない）。元の位置 rlo / rla は変えない
+  const t = deg * Math.PI / 180, cs = Math.cos(t), sn = Math.sin(t), kx = Math.cos(la0 * Math.PI / 180) * 111320, ky = 111320;
+  moveFeat(f, (lo, la) => { const x = (lo - lo0) * kx, y = (la - la0) * ky; return [lo0 + k * (x * cs + y * sn) / kx, la0 + k * (-x * sn + y * cs) / ky]; });
+}
+function sheetFit(L) {   // 同じ図面の目印（anchorShifts の答え: 元の位置 lo / la と、そこから目印までの量 dlo / dla）から、図面ぜんたいを 1 つの塊として当てはめる: 回転・拡大（縦も横も同じ倍率。形は変えない）・移動を、目印の全部にいちばん合うように 1 組だけ決める（最小二乗）。当てはめられないとき（目印が 1 つ・目印の筆の元の位置どうしが PARCEL_FIT_MIN_M より近い・倍率が 0.5〜2 の外）は null（その図面は、従来の、図面ごとの角度・縮尺と、目印ごとの移動）
+  if (L.length < 2) return null;
+  let far = 0;
+  for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) far = Math.max(far, metersBetween(L[i].la, L[i].lo, L[j].la, L[j].lo));
+  if (far < PARCEL_FIT_MIN_M) return null;
+  let lo0 = 0, la0 = 0, lo1 = 0, la1 = 0;   // 元の位置の重心・目印の重心
+  for (const x of L) { lo0 += x.lo; la0 += x.la; lo1 += x.lo + x.dlo; la1 += x.la + x.dla; }
+  lo0 /= L.length; la0 /= L.length; lo1 /= L.length; la1 /= L.length;
+  const kx = Math.cos(la0 * Math.PI / 180) * 111320, ky = 111320, z = [], w = [];
+  let nr = 0, ni = 0, dn = 0;
+  for (const x of L) {
+    const zx = (x.lo - lo0) * kx, zy = (x.la - la0) * ky, wx = (x.lo + x.dlo - lo1) * kx, wy = (x.la + x.dla - la1) * ky;
+    z.push([zx, zy]); w.push([wx, wy]);
+    nr += zx * wx + zy * wy; ni += zx * wy - zy * wx; dn += zx * zx + zy * zy;   // 複素数の比 w / z の最小二乗（実部 = cos × 倍率・虚部 = sin × 倍率）
+  }
+  if (!(dn > 0)) return null;
+  const ar = nr / dn, ai = ni / dn, k = Math.hypot(ar, ai);
+  if (!(k >= PARCEL_FIT_K_MIN && k <= PARCEL_FIT_K_MAX)) return null;
+  const res = new Map();   // 目印の筆 → 当てはめた位置と、目印の位置のずれ（m）
+  let sq = 0;
+  L.forEach((x, i) => { const r = Math.hypot(ar * z[i][0] - ai * z[i][1] - w[i][0], ai * z[i][0] + ar * z[i][1] - w[i][1]); res.set(x.f, r); sq += r * r; });
+  return { lo0, la0, lo1, la1, kx, ky, ar, ai, k, deg: -Math.atan2(ai, ar) * 180 / Math.PI, n: L.length, res, rms: Math.sqrt(sq / L.length) };   // deg: 右まわりが正（図面ごとの角度と同じ向き）
+}
+function fitMover(ft) {   // sheetFit の答えで、点（元の位置）を動かす関数
+  return (lo, la) => { const x = (lo - ft.lo0) * ft.kx, y = (la - ft.la0) * ft.ky; return [ft.lo1 + (ft.ar * x - ft.ai * y) / ft.kx, ft.la1 + (ft.ai * x + ft.ar * y) / ft.ky]; };
 }
 function mercPx(lat, lng, z) {   // 経緯度 → 世界の画素（x は東、y は南へ増える）
   const sz = 256 * Math.pow(2, z), sn = Math.min(0.9999, Math.max(-0.9999, Math.sin(lat * Math.PI / 180)));
@@ -2831,6 +2865,7 @@ function alignScaleRel() {   // 画面の枠を作ったときの倍率から見
   const base = scaleParts(align.fix.d.scl, align.fix.f.s, align.ra).scope;
   return Math.round(normK(1 + ((base - 1) * 100 + align.sd) / 100) / base * 1e4) / 1e4;
 }
+function alignFitRes(h) { const ft = h && h.f.s && h.d.fits ? h.d.fits.get(h.f.s) : null; return ft ? ft.res.get(h.f) : undefined; }   // 図面の当てはめに対する、この筆の目印のずれ（m）。当てはめた図面の、目印のある筆だけ
 function alignHasAnchor() { return !!(align && align.phase === "pick" && align.hit && alignExisting(align.hit.file, align.hit.f, align.hit.d)); }   // 選び中: 十字の下の筆に、登録済みの目印があるか
 function alignRender() {   // 画面の下の帯: 字は 1〜2 行だけ（スマホで十字が隠れないように）
   const bar = $("alignbar");
@@ -2839,7 +2874,8 @@ function alignRender() {   // 画面の下の帯: 字は 1〜2 行だけ（ス�
   if (pick) {
     let all = 0, anc = 0;
     for (const st of alignSets()) { all += st.d.sheets || 0; anc += st.d.sheetsAnch || 0; }
-    parts.push(align.hit ? align.hit.f.c + (alignHasAnchor() ? " 目印あり" : " 目印なし") : "十字を筆の中に置く");
+    const fr = alignFitRes(align.hit);
+    parts.push(align.hit ? align.hit.f.c + (alignHasAnchor() ? " 目印あり" + (fr === undefined ? "" : "（当てはめから " + fr.toFixed(1) + " m）") : " 目印なし") : "十字を筆の中に置く");
     if (all) parts.push("目印のある図面 " + anc + "/" + all);
     if (parcelLoading()) parts.push("読み込み中…");
     else if (!alignSets().length) parts.push("筆のデータなし（地図を動かす）");
@@ -2848,7 +2884,8 @@ function alignRender() {   // 画面の下の帯: 字は 1〜2 行だけ（ス�
     parts.push(f.c + "　元から " + offsetText(f.rla, f.rlo, c.lat(), c.lng()));
     if (align.fix.ex) parts.push("目印から " + offsetText(align.fix.ex.lat, align.fix.ex.lng, c.lat(), c.lng()));
     if (align.gmOn && align.gm) parts.push("Gmapまで " + Math.round(metersBetween(c.lat(), c.lng(), align.gm.lat, align.gm.lng)) + " m");
-    if (f.s) {
+    if (align.fix.fit) parts.push("図面は目印 " + align.fix.fit.n + " 件から自動（" + degText(normDeg(align.fix.fit.deg)) + "・" + pctText(align.fix.fit.k) + "）");
+    else if (f.s) {
       const saved = rotParts(align.fix.d.rot, f.s, align.ra).scope;   // 画面の枠を作ったときの角度
       if (saved || align.rd) parts.push("角度 " + degText(saved) + (align.rd ? " → " + degText(normDeg(saved + align.rd)) : ""));
       const sb = scaleParts(align.fix.d.scl, f.s, align.ra).scope;   // 画面の枠を作ったときの倍率
@@ -2865,7 +2902,7 @@ function alignRender() {   // 画面の下の帯: 字は 1〜2 行だけ（ス�
   $("alignGmap").className = align.gmOn ? "on" : "";   // 出している間は、色を付ける
   $("alignGo").disabled = !align.hit || align.busy;
   $("alignOk").disabled = align.busy; $("alignBack").disabled = align.busy; $("alignCancel").disabled = align.busy;
-  const noRot = !pick && !align.fix.f.s;
+  const noRot = !pick && (!align.fix.f.s || !!align.fix.fit);   // 図面番号の無い筆・目印から当てはめた図面は、角度・縮尺のボタンを使えない
   $("rotL").disabled = $("rotR").disabled = $("rotStep").disabled = $("rotScope").disabled = $("scaleM").disabled = $("scaleP").disabled = $("scaleStep").disabled = align.busy || noRot;
   $("nudgeStep").textContent = ALIGN_STEPS[align.step] + " 画素";
   $("rotStep").textContent = ALIGN_ROT_STEPS[align.rs] + "°";
@@ -2914,11 +2951,11 @@ function alignExit() {
 }
 function alignGoFit() {   // 「この筆を合わせる」: 十字の下の筆を選び、枠を十字に付ける（目印があれば、その位置から）
   if (!align || align.phase !== "pick" || !align.hit || align.busy) return;
-  const { file, d, f } = align.hit, ex = alignExisting(file, f, d), same = f.s ? d.feats.filter(x => x.s === f.s) : [];
-  align = { phase: "fit", fix: { file, d, f, ex, ns: same.length, mates: same.filter(x => x !== f) }, hit: null, step: align.step, rs: align.rs, ra: align.ra, ss: align.ss, rd: 0, sd: 0, busy: false, err: "", gz: null };   // sd: 今回、枠を拡大・縮小した分（％。足し引き。決定で保存）・rd: 今回、枠を回した角度（度。右まわりが正。決定で保存）   // ns: 同じ図面の筆の数（帯に出す）。mates: 同じ図面のほかの筆（画面に固定の細い枠で見せる）
+  const { file, d, f } = align.hit, ex = alignExisting(file, f, d), fit = f.s && d.fits ? d.fits.get(f.s) : undefined, same = f.s ? d.feats.filter(x => x.s === f.s) : [];   // fit: 目印から当てはめた図面（角度・縮尺のボタンは使えない）
+  align = { phase: "fit", fix: { file, d, f, ex, fit, ns: same.length, mates: same.filter(x => x !== f) }, hit: null, step: align.step, rs: align.rs, ra: align.ra, ss: align.ss, rd: 0, sd: 0, busy: false, err: "", gz: null };   // sd: 今回、枠を拡大・縮小した分（％。足し引き。決定で保存）・rd: 今回、枠を回した角度（度。右まわりが正。決定で保存）   // ns: 同じ図面の筆の数（帯に出す）。mates: 同じ図面のほかの筆（画面に固定の細い枠で見せる）
   alignDrawHit();   // 選び中の青い枠を消す（合わせ中は、画面に固定の枠を使う）
   if (parcelOverlay) parcelOverlay.draw();   // 合わせ中の図面の枠は、地図の上には出さない
-  map.setCenter({ lat: ex ? ex.lat : f.la, lng: ex ? ex.lng : f.lo });
+  map.setCenter({ lat: ex && !fit ? ex.lat : f.la, lng: ex && !fit ? ex.lng : f.lo });   // 当てはめた図面は、いま描いている位置から（枠は当てはめた位置にある。目印の位置は、帯の「目印から」で見る）
   alignRender();
 }
 function alignBack() {   // 「選び直す」
@@ -2996,19 +3033,19 @@ async function alignGmap() {   // 合わせ中の「Gmapガイド」: 合わせ�
   gmapEnd(me, "");
 }
 function alignRotate(dir) {   // ↺（dir = -1）・↻（+1）: 画面に固定の枠を、十字のまわりに 1 歩（角度の段）回す。保存は「決定」
-  if (!align || align.phase !== "fit" || align.busy || !align.fix.f.s) return;
+  if (!align || align.phase !== "fit" || align.busy || !align.fix.f.s || align.fix.fit) return;
   align.rd = Math.round((align.rd + dir * ALIGN_ROT_STEPS[align.rs]) * 100) / 100;
   alignRender();
 }
 function alignScaleK(base, sd) { return Math.round((1 + ((base - 1) * 100 + sd) / 100) * 1e4) / 1e4; }   // 枠を作った倍率 base から sd ％ 動かした倍率（0.0001 刻み。限りの判定は、丸めてから）
 function alignScaleClamp() {   // 範囲（全図面 / この図面）を切り替えたとき、今回の拡大縮小で倍率が 0.5〜2 の外に出てしまうなら、ちょうど限りに収める
-  if (!align || align.phase !== "fit" || !align.fix.f.s) return;
+  if (!align || align.phase !== "fit" || !align.fix.f.s || align.fix.fit) return;
   const base = scaleParts(align.fix.d.scl, align.fix.f.s, align.ra).scope, k = alignScaleK(base, align.sd);
   if (k > 2) align.sd = Math.round((100 - (base - 1) * 100) * 100) / 100;
   else if (k < 0.5) align.sd = Math.round((-50 - (base - 1) * 100) * 100) / 100;
 }
 function alignScale(dir) {   // －（dir = -1）・＋（+1）: 画面に固定の枠を、十字を中心に 1 歩（縮尺の段）縮小・拡大する。保存は「決定」
-  if (!align || align.phase !== "fit" || align.busy || !align.fix.f.s) return;
+  if (!align || align.phase !== "fit" || align.busy || !align.fix.f.s || align.fix.fit) return;
   const base = scaleParts(align.fix.d.scl, align.fix.f.s, align.ra).scope, sd = Math.round((align.sd + dir * ALIGN_SCALE_STEPS[align.ss]) * 100) / 100, k = alignScaleK(base, sd);
   if (k < 0.5 || k > 2) return;   // 倍率は 0.5〜2 まで
   align.sd = sd;
@@ -3035,11 +3072,11 @@ async function alignCommit() {   // 「決定」: 十字の下の位置を、そ
     const cfg = ghCfg();
     if (!cfg) throw new Error("トークンが未設定");
     if (cfg.r !== alignRepo) throw new Error("リポが変わった。やめて、やり直してほしい");   // 枠は、入れる前のリポのデータ
-    const rd = f.s ? me.rd : 0, base = rotParts(d.rot, f.s, me.ra), want = normDeg(base.scope + rd);   // 図面番号の無い筆は、回転しない。base: 枠を作ったとき（画面で見ていた）の角度
-    const sd = f.s ? me.sd : 0, sbase = scaleParts(d.scl, f.s, me.ra), swant = normK(1 + ((sbase.scope - 1) * 100 + sd) / 100);   // 倍率も同じ（sd: 今回の拡大縮小。％）
+    const au = !!(f.s && d.fits && d.fits.get(f.s)), rd = f.s && !au ? me.rd : 0, base = rotParts(d.rot, f.s, me.ra), want = normDeg(base.scope + rd);   // 図面番号の無い筆は、回転しない。base: 枠を作ったとき（画面で見ていた）の角度
+    const sd = f.s && !au ? me.sd : 0, sbase = scaleParts(d.scl, f.s, me.ra), swant = normK(1 + ((sbase.scope - 1) * 100 + sd) / 100);   // 倍率も同じ（sd: 今回の拡大縮小。％）
     const next = await anchorsWrite(cfg, doc => {
       const x = anchorsDocSet(doc, a, y => alignLegacy(y, file, f, d));
-      if (!f.s) return x;
+      if (!f.s || au) return x;
       const now = rotParts(parseRotation(doc.rotation), f.s, me.ra);   // 書く直前の、保存済みの角度
       if (now.other !== base.other || (now.scope !== base.scope && now.scope !== want)) { const err = new Error("角度が変わっていた。選び直して"); err.fresh = doc; throw err; }   // 別の端末・設定の窓で変わった: 見ていた角度と違うものを保存しない（すでに want なのは、前の保存が届いていた押し直し）
       const snow = scaleParts(parseScale(doc.scale), f.s, me.ra);
