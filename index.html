@@ -107,6 +107,7 @@
   #alignbar #alignGo, #alignbar #alignOk { flex: 2; }
   #alignbar #alignBack, #alignbar #alignGmap { font-size: 15px; padding: 0 2px; white-space: nowrap; }
   #alignbar #alignGmap { flex: 1.5; }
+  #alignbar #alignDel { flex: 1.3; font-size: 15px; padding: 0 2px; white-space: nowrap; }
   #alignbar button.on { background: #e8f0fe; border-color: #1a73e8; }
   #alignTop #alignCancel { flex: none; min-height: 40px; padding: 0 14px; font-size: 15px; }
   #alignTop .set button { min-height: 38px; font-size: 14px; }
@@ -167,7 +168,7 @@
 <div id="alignbar" hidden>
   <div id="alignTop"><div class="trow"><div id="alignInfo"></div><button id="alignCancel" type="button">やめる</button></div><div id="alignSet" class="trow set" hidden><button id="nudgeStep" type="button" title="動かす幅を替える">1 画素</button><button id="rotStep" type="button" title="回す角度を替える">1°</button><button id="scaleStep" type="button" title="拡大・縮小の幅を替える">1%</button><button id="rotScope" type="button" title="回転・縮尺を保存する範囲を替える">全図面</button></div></div>
   <div id="alignNudge" class="arow nudge" hidden><button id="nudgeL" type="button" title="枠を左へ">◀</button><button id="nudgeU" type="button" title="枠を上へ">▲</button><button id="nudgeD" type="button" title="枠を下へ">▼</button><button id="nudgeR" type="button" title="枠を右へ">▶</button><button id="rotL" type="button" title="枠を左まわりに回す">↺</button><button id="rotR" type="button" title="枠を右まわりに回す">↻</button><button id="scaleM" type="button" title="枠を縮小する">－</button><button id="scaleP" type="button" title="枠を拡大する">＋</button></div>
-  <div class="arow"><button id="alignNext" type="button" title="目印のない図面へ行く">次の図面</button><button id="alignGo" type="button" class="primary" hidden>この筆を合わせる</button><button id="alignBack" type="button" hidden>選び直す</button><button id="alignGmap" type="button" hidden title="Google に、この番地の位置を聞いて、十字からの青い線で見せる">Gmapガイド</button><button id="alignOk" type="button" class="primary" hidden>決定</button></div>
+  <div class="arow"><button id="alignDel" type="button" class="danger" hidden title="十字の下の筆の目印を消す">目印を消す</button><button id="alignNext" type="button" title="目印のない図面へ行く">次の図面</button><button id="alignGo" type="button" class="primary" hidden>この筆を合わせる</button><button id="alignBack" type="button" hidden>選び直す</button><button id="alignGmap" type="button" hidden title="Google に、この番地の位置を聞いて、十字からの青い線で見せる">Gmapガイド</button><button id="alignOk" type="button" class="primary" hidden>決定</button></div>
 </div>
 <div id="pickbar" hidden><span id="pickText"></span><button id="pickMove" type="button" title="動かす">移</button><button id="pickClose" type="button" title="選びを解く">✕</button><button id="pickOk" type="button" hidden>決定</button><button id="pickCancel" type="button" hidden>やめる</button></div>
 <div id="undo" hidden><span id="undoText"></span><button id="undoBtn" type="button">元に戻す</button></div>
@@ -2830,6 +2831,7 @@ function alignScaleRel() {   // 画面の枠を作ったときの倍率から見
   const base = scaleParts(align.fix.d.scl, align.fix.f.s, align.ra).scope;
   return Math.round(normK(1 + ((base - 1) * 100 + align.sd) / 100) / base * 1e4) / 1e4;
 }
+function alignHasAnchor() { return !!(align && align.phase === "pick" && align.hit && alignExisting(align.hit.file, align.hit.f, align.hit.d)); }   // 選び中: 十字の下の筆に、登録済みの目印があるか
 function alignRender() {   // 画面の下の帯: 字は 1〜2 行だけ（スマホで十字が隠れないように）
   const bar = $("alignbar");
   if (!align || !map) { bar.hidden = true; $("ghost").hidden = true; return; }
@@ -2837,7 +2839,7 @@ function alignRender() {   // 画面の下の帯: 字は 1〜2 行だけ（ス�
   if (pick) {
     let all = 0, anc = 0;
     for (const st of alignSets()) { all += st.d.sheets || 0; anc += st.d.sheetsAnch || 0; }
-    parts.push(align.hit ? align.hit.f.c + (alignExisting(align.hit.file, align.hit.f, align.hit.d) ? " 目印あり" : " 目印なし") : "十字を筆の中に置く");
+    parts.push(align.hit ? align.hit.f.c + (alignHasAnchor() ? " 目印あり" : " 目印なし") : "十字を筆の中に置く");
     if (all) parts.push("目印のある図面 " + anc + "/" + all);
     if (parcelLoading()) parts.push("読み込み中…");
     else if (!alignSets().length) parts.push("筆のデータなし（地図を動かす）");
@@ -2858,6 +2860,7 @@ function alignRender() {   // 画面の下の帯: 字は 1〜2 行だけ（ス�
   $("alignNudge").hidden = pick; $("alignSet").hidden = pick;
   $("alignNext").hidden = !pick; $("alignGo").hidden = !pick; $("alignOk").hidden = pick; $("alignBack").hidden = pick; $("alignGmap").hidden = pick;
   $("alignNext").disabled = align.busy || parcelLoading() || !alignSets().length;
+  $("alignDel").hidden = !pick; $("alignDel").disabled = align.busy || !alignHasAnchor();   // 選び中だけ。十字の下の筆に目印があるときだけ押せる（場所を動かしても、ボタンの並びは変わらない）
   $("alignGmap").disabled = align.busy || !!align.gmAsking || !map;
   $("alignGmap").className = align.gmOn ? "on" : "";   // 出している間は、色を付ける
   $("alignGo").disabled = !align.hit || align.busy;
@@ -3056,6 +3059,29 @@ async function alignCommit() {   // 「決定」: 十字の下の位置を、そ
     if (align === me) { me.busy = false; me.err = "保存できなかった: " + anchorErr(e); alignRender(); }
   }
 }
+async function alignDelete() {   // 選び中の「目印を消す」: 十字の下の筆の目印を anchors.json から消す（設定の窓の「消す」と同じ書き換え。角度・縮尺・ほかの目印は残る）
+  if (!align || align.phase !== "pick" || align.busy || anchorBusy || !map || !align.hit) return;
+  const me = align, { file, d, f } = me.hit, a = alignExisting(file, f, d);
+  if (!a) return;
+  if (!confirm("目印「" + alignLabelOf(a) + "」を消す？（その図面に、ほかの目印が無ければ、図面の筆は元のデータの位置に戻る（保存した角度・縮尺は、そのまま掛かる）。図面番号の無い筆データでは、近くの筆が戻る）")) return;
+  me.busy = true; anchorBusy = true; me.err = ""; alignRender();
+  try {
+    const cfg = ghCfg();
+    if (!cfg) throw new Error("トークンが未設定");
+    if (cfg.r !== alignRepo) throw new Error("リポが変わった。やめて、やり直してほしい");   // 枠は、入れる前のリポのデータ
+    const next = await anchorsWrite(cfg, doc => anchorsDocDel(doc, anchorKey(a)));
+    parcelAnchorsChanged(next);
+    if (align === me) {   // 選び中のまま。筆は動くので、十字の下の筆は、地区が読み直されたあと（parcelRefresh → alignTick）に探し直す
+      align = { phase: "pick", hit: null, step: me.step, rs: me.rs, ra: me.ra, ss: me.ss, busy: false, err: "" };
+      alignDrawHit();   // 古い青い枠を消す（筆が元の位置に戻って、十字の下に筆が無くなると、探し直しでは消えない）
+      alignRender();
+    }
+    showToast("目印を消した: " + alignLabelOf(a));
+    parcelRefresh();
+  } catch (e) {
+    if (align === me) { me.busy = false; me.err = "消せなかった: " + anchorErr(e); alignRender(); }
+  } finally { anchorBusy = false; renderParcelDlg(); }
+}
 function anchorErr(e) { return e instanceof NetError ? "通信できない。つながってから、もう一度" : (e.message || String(e)); }
 function renderAnchorList() {   // 設定の窓: 登録済みの目印と、消すボタン
   const box = $("anchorList");
@@ -3134,6 +3160,7 @@ async function anchorDelete(a) {
 $("alignBtn").onclick = () => { $("syncDlg").close(); alignEnter(); };
 $("alignGo").onclick = alignGoFit;
 $("alignNext").onclick = alignNext;
+$("alignDel").onclick = alignDelete;
 $("alignOk").onclick = alignCommit;
 $("alignBack").onclick = alignBack;
 $("alignCancel").onclick = alignExit;
