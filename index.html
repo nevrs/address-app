@@ -3122,7 +3122,7 @@ function drawAnchorMarks(ctx, toPx, list) {   // 位置合わせの間だけ: �
 function alignDrawHit() {   // 選び中: 十字の下の筆の枠を、地図の上に青で（筆の選び直しのたびに）。区画モードでは、十字の下の図面（線で分けている間は、その図面）の最外枠を、青の太い線で
   if (alignPoly) { alignPoly.setMap(null); alignPoly = null; }
   if (align && align.phase === "pick" && align.mode === "sheet" && map) {
-    const t = align.cut ? { d: align.cut.d, s: align.cut.sheet } : align.hit && align.hit.f.s ? { d: align.hit.d, s: align.hit.f.s } : null;
+    const t = align.cut ? { d: align.cut.d, s: align.cut.sheet } : align.sh ? { d: align.sh.d, s: align.sh.s } : null;
     if (!t) return;
     alignPoly = new google.maps.Polygon({
       map, clickable: false, strokeColor: "#1a73e8", strokeWeight: 4, fillColor: "#1a73e8", fillOpacity: 0.1, zIndex: 5,
@@ -3203,7 +3203,7 @@ function alignRender() {   // 画面の下の帯: 字は 1〜2 行だけ（ス�
   $("alignTwo").hidden = !pick || sm; $("alignTwo").disabled = align.busy || !alignSets().length; $("alignTwo").className = tw ? "on" : ""; $("alignTwo").textContent = tw ? "2点選びをやめる" : "2点合"; $("alignTwo").title = tw ? "2 点選びをやめる" : "2点で角度・縮尺を合わせる（同じ図面の目印を 2 つ選んで、その 2 つにぴったり合う角度と縮尺にする）";
   $("alignMode").hidden = !pick; $("alignMode").disabled = align.busy; $("alignMode").textContent = sm ? "区画選択" : "筆選択"; $("alignMode").className = sm ? "on" : ""; $("alignMode").title = sm ? "区画（図面 1 枚）ごとに選んでいる。押すと、筆 1 つずつに戻る" : "筆 1 つずつ選んでいる。押すと、区画（図面 1 枚）ごとに選ぶ";
   $("alignCut").hidden = !sm; $("alignCut").textContent = !cut ? "線で分ける" : (cut.pts.length + 1) + "点目"; $("alignCut").className = cut && cut.step === 3 ? "" : "primary";   // 線が決まって（2 点以上）からは、［分ける］が主ボタン
-  $("alignCut").disabled = align.busy || anchorBusy || (!cut && !(align.hit && align.hit.f.s));
+  $("alignCut").disabled = align.busy || anchorBusy || (!cut && !align.sh);
   $("alignCutNo").hidden = !sm || !cut; $("alignCutNo").disabled = align.busy;
   $("alignCutBack").hidden = !sm || !cut || cut.step !== 3; $("alignCutBack").disabled = align.busy;
   $("alignCutSwap").hidden = !sm || !cut || cut.step !== 3; $("alignCutSwap").disabled = align.busy || !!(cut && cut.plan && cut.plan.err);
@@ -3222,12 +3222,40 @@ function alignRender() {   // 画面の下の帯: 字は 1〜2 行だけ（ス�
   bar.hidden = false;
   alignGhost();
 }
+const SHEET_NEAR_M = 200;   // 区画選択: 十字が筆のない所（道・川・空き地）にあるとき、近くの図面を探す範囲（m）
+function segDistM(x, y, ax, ay, bx, by) { const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy, t = L ? Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / L)) : 0; return Math.hypot(x - ax - t * dx, y - ay - t * dy); }   // 点 (x, y) から線分 a-b までの距離
+function alignSheetAt(sets, lat, lng, hit) {   // 区画選択: 十字の下の図面 { file, d, s, how } か null。1) 十字が筆の上（番号のない筆も）なら、その筆の図面（図面番号の無い筆は null）。2) 筆のない所（道・川・空き地）なら、まず、その点を囲む最外枠のある図面（近い順）、3) 無ければ、いちばん近い筆（SHEET_NEAR_M 以内）の図面
+  if (hit) return hit.f.s ? { file: hit.file, d: hit.d, s: hit.f.s, how: "" } : null;
+  const kx = Math.cos(lat * Math.PI / 180) * 111320, ky = 111320, best = new Map();
+  for (const st of sets) {
+    for (const i of queryParcels(st.d, lng - SHEET_NEAR_M / kx, lat - SHEET_NEAR_M / ky, lng + SHEET_NEAR_M / kx, lat + SHEET_NEAR_M / ky)) {
+      const f = st.d.feats[i];
+      if (!f.s) continue;
+      let m = Infinity;
+      for (const r of f.rings) for (let k = 0; k + 3 < r.length; k += 2) m = Math.min(m, segDistM(0, 0, (r[k] - lng) * kx, (r[k + 1] - lat) * ky, (r[k + 2] - lng) * kx, (r[k + 3] - lat) * ky));
+      if (!f.rings.length) m = Math.hypot((f.lo - lng) * kx, (f.la - lat) * ky);
+      const key = st.file + "\n" + f.s, b = best.get(key);
+      if (!b || m < b.m) best.set(key, { file: st.file, d: st.d, s: f.s, m });
+    }
+  }
+  const list = [...best.values()].filter(x => x.m <= SHEET_NEAR_M).sort((a, b) => a.m - b.m);
+  for (const x of list) if (sheetFrames(x.d, x.s).some(l => ringHas(l, lng, lat))) return { file: x.file, d: x.d, s: x.s, how: "枠の中の空き" };
+  return list.length ? { file: list[0].file, d: list[0].d, s: list[0].s, how: "近い区画" } : null;
+}
+function alignSheetNow() { const c = map && map.getCenter(); return c ? alignSheetAt(alignSets(), c.lat(), c.lng(), align.hit || align.ht) : null; }   // 十字の下の図面（区画選択）
 function alignTick() {   // 地図が動いた・読み込めた: 選び中なら十字の下の筆を探し直し、帯を描き直す
   if (!align || !map) return;
   if (align.phase === "pick") {
     const c = map.getCenter(), h = c ? parcelAt(alignSets(), c.lat(), c.lng()) : null, ht = h || (c ? parcelAt(alignSets(), c.lat(), c.lng(), true) : null);   // ht: 不可視にする筆（番号のある筆が無いときだけ、番号のない筆）
     const nt = h ? null : ht;
-    if ((h ? h.f : null) !== (align.hit ? align.hit.f : null) || (nt ? nt.f : null) !== (align.ht ? align.ht.f : null)) { align.hit = h; align.ht = nt; alignDrawHit(); }
+    let ch = false;
+    if ((h ? h.f : null) !== (align.hit ? align.hit.f : null) || (nt ? nt.f : null) !== (align.ht ? align.ht.f : null)) { align.hit = h; align.ht = nt; ch = true; }
+    if (align.mode === "sheet" && !align.cut) {   // 区画選択: 十字の下の図面（線を引いている間は、図面を替えない）。筆のない所では、枠の中・近くの図面
+      const sh = alignSheetNow(), o = align.sh;
+      if ((sh ? sh.d : null) !== (o ? o.d : null) || (sh ? sh.s : "") !== (o ? o.s : "")) ch = true;
+      align.sh = sh;
+    }
+    if (ch) alignDrawHit();
   }
   alignRender();
 }
@@ -3285,17 +3313,17 @@ function alignSheetText() {   // 区画モード（十字の下で、筆でな�
     if (p.err) return "線で分ける（" + c.pts.length + " 点）: " + p.err;
     return "線で分ける（" + c.pts.length + " 点）: 橙の " + p.nNew + " 筆（" + (p.dirNew ? p.dirNew + "側" : "片側") + "）が新しい図面。残る " + p.nKeep + " 筆。点は足せる";
   }
-  const h = align.hit;
-  if (!h) return "区画選択: 十字を区画（図面）の中に置く";
-  if (!h.f.s) return alignParcelName(h.f) + " は図面番号がない（区画にできない）";
+  const sh = align.sh;
+  if (!sh) { const t = align.hit || align.ht; return t && !t.f.s ? alignParcelName(t.f) + " は図面番号がない（区画にできない）" : "区画選択: 十字を区画（図面）の中か近くに置く"; }
   const m = align.shn;
-  if (!m || m.d !== h.d || m.s !== h.f.s) align.shn = { d: h.d, s: h.f.s, n: sheetNumbered(h.d, h.f.s) };
-  return "区画 " + h.f.s + "（" + align.shn.n + " 筆）";
+  if (!m || m.d !== sh.d || m.s !== sh.s) align.shn = { d: sh.d, s: sh.s, n: sheetNumbered(sh.d, sh.s) };
+  return "区画 " + sh.s + "（" + align.shn.n + " 筆" + (sh.how ? "。筆のない所: " + sh.how : "") + "）";
 }
 function alignModeToggle() {   // 上の［筆選択 / 区画選択］: 十字の下で選ぶものを、筆 1 つずつ ↔ 区画（図面 1 枚）ごとに替える。途中の線・2 点選びはやめる
   if (!align || align.phase !== "pick" || align.busy) return;
   align.mode = align.mode === "sheet" ? "parcel" : "sheet";
   align.cut = null; align.two = null; align.err = "";
+  align.sh = align.mode === "sheet" ? alignSheetNow() : null;
   alignDrawHit();   // 青い枠を、筆の枠 ↔ 図面の最外枠に描き直す
   if (parcelOverlay) parcelOverlay.draw();   // 橙の印を消す
   alignRender();
@@ -3319,10 +3347,10 @@ function alignCutPress() {   // 区画モードの主ボタン: ［線で分け�
   const c = align.cut, g = map.getCenter();
   align.err = "";
   if (!c) {
-    const h = align.hit;
-    if (!h || !h.f.s) return;
-    if (sheetNumbered(h.d, h.f.s) < 2) { align.err = "筆が 1 つしかない区画は、分けられない"; alignRender(); return; }
-    align.cut = { step: 1, d: h.d, file: h.file, sheet: h.f.s, pts: [], flip: false, plan: null, mark: null };
+    const h = align.sh;
+    if (!h) return;
+    if (sheetNumbered(h.d, h.s) < 2) { align.err = "筆が 1 つしかない区画は、分けられない"; alignRender(); return; }
+    align.cut = { step: 1, d: h.d, file: h.file, sheet: h.s, pts: [], flip: false, plan: null, mark: null };
     alignDrawHit();   // 線を引く間は、この区画の枠を出し続ける（十字が動いても）
     alignRender();
     return;
@@ -3338,7 +3366,7 @@ function alignCutPress() {   // 区画モードの主ボタン: ［線で分け�
 }
 function alignCutCancel() {   // ［線やめ］: 線を引くのをやめる（区画モードのまま）
   if (!align || align.phase !== "pick" || align.mode !== "sheet" || align.busy || !align.cut) return;
-  align.cut = null; align.err = "";
+  align.cut = null; align.err = ""; align.sh = alignSheetNow();
   alignDrawHit();
   if (parcelOverlay) parcelOverlay.draw();
   alignRender();
