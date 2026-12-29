@@ -2345,8 +2345,70 @@ async function parcelData(file) {   // 1 地区のデータ（読み込み済み
 }
 const PARCEL_FRAME = "rgb(0,150,60)", PARCEL_FRAME_CASE = "rgba(255,255,255,0.85)";   // 位置合わせの間だけ: 各図面の最外枠（緑の太い線。白で縁取る）
 const FRAME_CELL_M = 2, FRAME_MAX_CELLS = 160000, FRAME_CLOSE_M = 6, FRAME_MIN_AREA_M2 = 400;
+const FRAME_FLAT_CELLS = 0.5, FRAME_SNAP_CELLS = 3, FRAME_POLISH_M = 0.4;   // 外周を直線にする許し（升の 0.5 倍）・角を筆の角へ吸い寄せる距離（升の 3 倍。斜めの筆の角は、升目で 2 升ぶんほど丸まる）・吸い寄せたあとに一直線上の角を外す許し（m）
+function flatPoly(P, tol) {   // 閉じた多角形 P（[x, y] の並び。最後に最初の点は付けない）から、辺から tol（m）以内にしかない頂点を外す（ダグラス・ポイカー）。いちばん離れた 2 点で輪を 2 つに切って、それぞれを簡略にする
+  const n = P.length;
+  if (n <= 3) return P;
+  let i1 = 0, bd = -1;
+  for (let q = 1; q < n; q++) { const d = (P[q][0] - P[0][0]) ** 2 + (P[q][1] - P[0][1]) ** 2; if (d > bd) { bd = d; i1 = q; } }
+  const keep = new Uint8Array(n);
+  keep[0] = keep[i1] = 1;
+  const seg = (a, b) => {   // a と b（a < b。n 以上は、輪を一周した先）の間
+    if (b - a < 2) return;
+    const A = P[a % n], B = P[b % n], dx = B[0] - A[0], dy = B[1] - A[1], L = Math.hypot(dx, dy);
+    let md = -1, mi = -1;
+    for (let q = a + 1; q < b; q++) { const Q = P[q % n], d = L ? Math.abs((Q[0] - A[0]) * dy - (Q[1] - A[1]) * dx) / L : Math.hypot(Q[0] - A[0], Q[1] - A[1]); if (d > md) { md = d; mi = q; } }
+    if (md > tol) { keep[mi % n] = 1; seg(a, mi); seg(mi, b); }
+  };
+  seg(0, i1); seg(i1, n);
+  const Q = P.filter((_, q) => keep[q]);
+  for (let again = true; again && Q.length > 3;) {   // 始点と折り返しの点は、辺の途中でも残るので、残った頂点どうしで、もう一度外す
+    again = false;
+    for (let q = 0; q < Q.length && Q.length > 3; q++) {
+      const A = Q[(q + Q.length - 1) % Q.length], B = Q[(q + 1) % Q.length], C = Q[q], dx = B[0] - A[0], dy = B[1] - A[1], L = Math.hypot(dx, dy);
+      if ((L ? Math.abs((C[0] - A[0]) * dy - (C[1] - A[1]) * dx) / L : Math.hypot(C[0] - A[0], C[1] - A[1])) <= tol) { Q.splice(q, 1); q--; again = true; }
+    }
+  }
+  return Q;
+}
+function straightenLoops(loops, rings, w, s, kx, ky, c) {   // 外周の輪（緯度経度。w, s は原点・kx, ky は度 → m・c は升の大きさ m）を、直線の多角形にする。曲線で出さず、筆の角どうしを結ぶ。1) 升目の輪を、升の 0.5 倍の許しで直線にする（角は丸いまま） 2) 各頂点を、近く（升の 3 倍まで）の筆の角へ吸い寄せる（外向きの角ほど有利。ふくらませ・細らせで丸まって外へずれた、へこんだ角も拾う） 3) 一直線上の頂点を外す。形が崩れる（面積が 2 割を超えて変わる）ときは、1) のまま
+  const R = FRAME_SNAP_CELLS * c, vx = [], vy = [], grid = new Map();
+  for (const r of rings) for (let k = 0; k + 3 < r.length; k += 2) {   // 筆の角（輪の最後の点は最初の点と同じなので入れない）を、升（吸い寄せる距離の大きさ）の格子に入れる
+    const x = (r[k] - w) * kx, y = (r[k + 1] - s) * ky, key = Math.floor(x / R) + "," + Math.floor(y / R), l = grid.get(key);
+    if (l) l.push(vx.length); else grid.set(key, [vx.length]);
+    vx.push(x); vy.push(y);
+  }
+  const area = (P, signed) => { let a = 0; for (let q = 0; q < P.length; q++) { const b = (q + 1) % P.length; a += P[q][0] * P[b][1] - P[b][0] * P[q][1]; } return signed ? a / 2 : Math.abs(a) / 2; };
+  return loops.map(l => {
+    const np = l.length / 2 - 1, raw = [];
+    for (let q = 0; q < np; q++) raw.push([(l[2 * q] - w) * kx, (l[2 * q + 1] - s) * ky]);
+    const P = flatPoly(raw, FRAME_FLAT_CELLS * c);
+    if (P.length < 3) return l;
+    const sg = area(P, true) >= 0 ? 1 : -1, m = P.length, S = [];
+    for (let q = 0; q < m; q++) {
+      const A = P[(q + m - 1) % m], B = P[(q + 1) % m], Q = P[q], ax = Q[0] - A[0], ay = Q[1] - A[1], bx = B[0] - Q[0], by = B[1] - Q[1], la = Math.hypot(ax, ay) || 1, lb = Math.hypot(bx, by) || 1;
+      const nx = sg * (ay / la + by / lb), ny = -sg * (ax / la + bx / lb), nl = Math.hypot(nx, ny) || 1;   // 外向きの二等分線
+      let best = -1, bs = Infinity;
+      const ci = Math.floor(Q[0] / R), cj = Math.floor(Q[1] / R);
+      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+        const lst = grid.get((ci + a) + "," + (cj + b));
+        if (lst) for (const id of lst) { const dx = vx[id] - Q[0], dy = vy[id] - Q[1], d = Math.hypot(dx, dy); if (d > R) continue; const sc = d - 0.5 * (dx * nx + dy * ny) / nl; if (sc < bs) { bs = sc; best = id; } }   // 近さ。外にある角ほど有利
+      }
+      const pt = best >= 0 ? [vx[best], vy[best]] : Q, pr = S[S.length - 1];
+      if (!pr || pr[0] !== pt[0] || pr[1] !== pt[1]) S.push(pt);
+    }
+    while (S.length > 1 && S[0][0] === S[S.length - 1][0] && S[0][1] === S[S.length - 1][1]) S.pop();
+    let F = S.length >= 3 ? flatPoly(S, FRAME_POLISH_M) : P;
+    if (F.length < 3 || Math.abs(area(F) - area(raw)) > 0.2 * area(raw)) F = P;
+    const out = new Float64Array(F.length * 2 + 2);
+    F.forEach((p, q) => { out[2 * q] = w + p[0] / kx; out[2 * q + 1] = s + p[1] / ky; });
+    out[2 * F.length] = out[0]; out[2 * F.length + 1] = out[1];
+    out.area = area(F);
+    return out;
+  });
+}
 // 図面の最外枠: 筆の枠は、道や水路が筆として入っていないので隙間だらけで、枠どうしをつないでも外周にならない。そこで、図面の筆を細かい升目（2 m）に塗り、
-// ふくらませて隙間（道）を埋め、囲まれた空きを埋めてから、細らせて元の大きさに戻し、外周の等高線を取る。結果は経緯度の輪（Float64Array）の並び。外に口を開けた広い切れ込みは、そのまま残る
+// ふくらませて隙間（道）を埋め、囲まれた空きを埋めてから、細らせて元の大きさに戻し、外周の等高線を取る。最後に、その輪を直線の多角形にして、角を筆の角へ吸い寄せる（straightenLoops。曲線にせず、筆の外周から離さない）。結果は経緯度の輪（Float64Array）の並び。外に口を開けた広い切れ込みは、そのまま残る
 function frameLoops(rings) {
   let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
   for (const r of rings) for (let k = 0; k < r.length; k += 2) { if (r[k] < w) w = r[k]; if (r[k] > e) e = r[k]; if (r[k + 1] < s) s = r[k + 1]; if (r[k + 1] > n) n = r[k + 1]; }
@@ -2479,7 +2541,7 @@ function frameLoops(rings) {
   let loops = trace(m);
   if (!loops.length) loops = trace(win(m, false, 1));   // 筋が細すぎてぼかすと消えるとき（升 1 つぶんの幅）は、1 升ふくらませて取る
   const big = Math.max(0, ...loops.map(l => l.area));
-  return loops.filter(l => l.area >= FRAME_MIN_AREA_M2 || l.area === big);   // 小さな輪（400 m² 未満）は落とす。ただし、いちばん大きい輪は必ず残す
+  return straightenLoops(loops.filter(l => l.area >= FRAME_MIN_AREA_M2 || l.area === big), rings, w, s, kx, ky, c);   // 小さな輪（400 m² 未満。升目の輪の面積で数える）は落とす。ただし、いちばん大きい輪は必ず残す。残ったものを直線にする
 }
 function sheetFrames(d, sheet) {   // 図面 sheet の最外枠（輪の並び）。図面ごとに 1 回だけ作って控える（目印・角度・倍率を変えるとデータが作り直されるので、控えも作り直しになる）
   if (!d.frames) d.frames = new Map();
