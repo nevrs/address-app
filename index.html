@@ -2206,6 +2206,7 @@ function sheetShiftAt(list, la, lo) {   // 同じ図面の目印（{ la, lo, dlo
 }
 function buildParcels(gj, anchors, rot, scl, man) {   // GeoJSON → { feats, grid, bbox, prefix, anchored, sheets, sheetsAnch, sheetAnch, fits, hand, rot, scl }。枠は経緯度の並び（Float64Array）で持つ。形の違う筆は捨てる。anchors があれば、筆を動かす（形は変えない）: 図面番号のある筆は、同じ図面の目印だけで（目印のある図面は、図面ぜんたいが動く。目印の無い図面は動かない）。目印が 2 つ以上で離れている図面は、目印の全部から、図面を 1 つの塊として当てはめる（sheetFit。角度・縮尺の設定は、その図面では使わない）。ただし、手で合わせ終えた図面（man: 図面 → 基準の目印の鍵）は、保存した角度・縮尺のあと、基準の目印 1 つだけで動かす（ほかの目印は、ガイドで、動かさない）。それ以外の図面は、図面ごとの角度・縮尺のあと、目印ごとの移動。図面番号の無い筆は、従来どおり目印からの距離で
   if (!gj || !Array.isArray(gj.features)) throw new Error("筆のデータの形が違う");
+  const free = !!(gj.metadata && gj.metadata.apply_global_base === false);   // このファイルの図面には、全図面の角度・縮尺（保存した土台）を掛けない。土台は、概略の図のために保存したもの。位置をきちんと置いてある図には、図面ごとの値だけ掛ける
   const feats = [], grid = new Map();
   let W = 180, S = 90, E = -180, N = -90;
   const flat = ring => {
@@ -2246,7 +2247,7 @@ function buildParcels(gj, anchors, rot, scl, man) {   // GeoJSON → { feats, gr
     for (const f of feats) {
       const ft = f.s ? fits.get(f.s) : null;
       if (ft) { moveFeat(f, fitMover(ft)); continue; }
-      const deg = f.s && rot ? rot.all + (rot.sheets.get(f.s) || 0) : 0, k = f.s && scl ? scl.all * (scl.sheets.get(f.s) || 1) : 1, e = cen.get(f.s);
+      const deg = f.s && rot ? (free ? 0 : rot.all) + (rot.sheets.get(f.s) || 0) : 0, k = f.s && scl ? (free ? 1 : scl.all) * (scl.sheets.get(f.s) || 1) : 1, e = cen.get(f.s);
       if ((deg || k !== 1) && e) rotateFeat(f, e.la / e.n, e.lo / e.n, deg, k);
     }
   }
@@ -2275,7 +2276,7 @@ function buildParcels(gj, anchors, rot, scl, man) {   // GeoJSON → { feats, gr
   }
   const area = gj.metadata && typeof gj.metadata.area === "string" ? gj.metadata.area : "";
   const pm = area.match(/^(.*?)大字/);
-  return { feats, grid, bbox: [W, S, E, N], prefix: pm ? pm[1] : "", anchored: raw.length, rot: rot || null, scl: scl || null, sheets: sheetIds.size, sheetsAnch: rawBy.size, sheetAnch: new Map([...rawBy].map(([k, v]) => [k, v.length])), fits, hand };   // prefix: 検索結果の表示に付ける市・区の名前（データの metadata.area の、「大字」より前）。anchored: 使えた目印の数。sheets: 図面の数・sheetsAnch: そのうち目印のある図面の数・sheetAnch: 図面ごとの目印の数・fits: 目印から当てはめた図面（図面番号 → sheetFit の答え）・hand: 手で合わせ終えた図面（図面番号 → 基準の目印）
+  return { feats, grid, bbox: [W, S, E, N], prefix: pm ? pm[1] : "", anchored: raw.length, rot: rot || null, scl: scl || null, sheets: sheetIds.size, sheetsAnch: rawBy.size, sheetAnch: new Map([...rawBy].map(([k, v]) => [k, v.length])), fits, hand, free };   // prefix: 検索結果の表示に付ける市・区の名前（データの metadata.area の、「大字」より前）。anchored: 使えた目印の数。sheets: 図面の数・sheetsAnch: そのうち目印のある図面の数・sheetAnch: 図面ごとの目印の数・fits: 目印から当てはめた図面（図面番号 → sheetFit の答え）・hand: 手で合わせ終えた図面（図面番号 → 基準の目印）
 }
 function queryParcels(d, west, south, east, north) {   // 範囲に重なる筆の番号（重複なし）
   const out = [], seen = new Set();
@@ -2923,11 +2924,12 @@ function alignRender() {   // 画面の下の帯: 字は 1〜2 行だけ（ス�
   $("alignOk").disabled = align.busy; $("alignBack").disabled = align.busy; $("alignCancel").disabled = align.busy;
   const noRot = !pick && !align.fix.f.s;
   $("rotL").disabled = $("rotR").disabled = $("rotStep").disabled = $("rotScope").disabled = $("scaleM").disabled = $("scaleP").disabled = $("scaleStep").disabled = align.busy || noRot;
-  if (!pick && align.fix.fit) $("rotScope").disabled = true;   // 目印から当てはめた図面は、その図面だけの値として書く（全図面の分は変えない）
+  const lockScope = !pick && !!(align.fix.fit || (align.fix.d.free && align.fix.f.s));
+  if (lockScope) $("rotScope").disabled = true;   // 目印から当てはめた図面・土台を掛けないファイルの図面は、その図面だけの値として書く（全図面の分は変えない）
   $("nudgeStep").textContent = ALIGN_STEPS[align.step] + " 画素";
   $("rotStep").textContent = ALIGN_ROT_STEPS[align.rs] + "°";
   $("scaleStep").textContent = ALIGN_SCALE_STEPS[align.ss] + "%";
-  $("rotScope").textContent = align.ra && !(!pick && align.fix.fit) ? "全図面" : "この図面";
+  $("rotScope").textContent = align.ra && !lockScope ? "全図面" : "この図面";
   bar.hidden = false;
   alignGhost();
 }
@@ -2972,7 +2974,7 @@ function alignExit() {
 function alignGoFit() {   // 「この筆を合わせる」: 十字の下の筆を選び、枠を十字に付ける（目印があれば、その位置から）
   if (!align || align.phase !== "pick" || !align.hit || align.busy) return;
   const { file, d, f } = align.hit, ex = alignExisting(file, f, d), fit = f.s && d.fits ? d.fits.get(f.s) : undefined, same = f.s ? d.feats.filter(x => x.s === f.s) : [];   // fit: 目印から当てはめた図面（角度・縮尺のボタンは使えない）
-  align = { phase: "fit", fix: { file, d, f, ex, fit, ns: same.length, mates: same.filter(x => x !== f) }, hit: null, step: align.step, rs: align.rs, ra: align.ra, ss: align.ss, rd: 0, sd: 0, busy: false, err: "", gz: null };   // sd: 今回、枠を拡大・縮小した分（％。足し引き。決定で保存）・rd: 今回、枠を回した角度（度。右まわりが正。決定で保存）   // ns: 同じ図面の筆の数（帯に出す）。mates: 同じ図面のほかの筆（画面に固定の細い枠で見せる）
+  align = { phase: "fit", fix: { file, d, f, ex, fit, ns: same.length, mates: same.filter(x => x !== f) }, hit: null, step: align.step, rs: align.rs, ra: align.ra && !(d.free && f.s), ss: align.ss, rd: 0, sd: 0, busy: false, err: "", gz: null };   // sd: 今回、枠を拡大・縮小した分（％。足し引き。決定で保存）・rd: 今回、枠を回した角度（度。右まわりが正。決定で保存）   // ns: 同じ図面の筆の数（帯に出す）。mates: 同じ図面のほかの筆（画面に固定の細い枠で見せる）
   alignDrawHit();   // 選び中の青い枠を消す（合わせ中は、画面に固定の枠を使う）
   if (parcelOverlay) parcelOverlay.draw();   // 合わせ中の図面の枠は、地図の上には出さない
   const multi = f.s && d.sheetAnch && d.sheetAnch.get(f.s) > 1;   // 目印が複数ある図面は、目印の位置と、描いている位置がずれていることがある（目印はガイド・当てはめ）。いま描いている位置から始める（目印の位置は、帯の「目印から」で見る）
@@ -3100,8 +3102,8 @@ async function alignCommit() {   // 「決定」: 十字の下の位置を、そ
       const x = f.s ? { ...x0, manual: { ...man0, [f.s]: anchorKey(a) } } : x0;   // 決定した筆が、この図面の位置を決める（ほかの目印は、ガイド）
       if (!f.s) return x;
       if (au) {   // 目印から当てはめた図面: 画面で見ていた状態（当てはめ + 今回の回転・拡大縮小）を、この図面だけの値として書く（全図面の分を引いて）。置き換えるので、押し直しても二重にならない
-        const r = rotationEdit(x, false, f.s, () => normDeg(want - parseRotation(x.rotation).all));
-        return scaleEdit(r, false, f.s, () => normK(swant / parseScale(x.scale).all));
+        const r = rotationEdit(x, false, f.s, () => normDeg(want - (d.free ? 0 : parseRotation(x.rotation).all)));
+        return scaleEdit(r, false, f.s, () => normK(swant / (d.free ? 1 : parseScale(x.scale).all)));
       }
       const now = rotParts(parseRotation(doc.rotation), f.s, me.ra);   // 書く直前の、保存済みの角度
       if (now.other !== base.other || (now.scope !== base.scope && now.scope !== want)) { const err = new Error("角度が変わっていた。選び直して"); err.fresh = doc; throw err; }   // 別の端末・設定の窓で変わった: 見ていた角度と違うものを保存しない（すでに want なのは、前の保存が届いていた押し直し）
