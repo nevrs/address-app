@@ -109,6 +109,7 @@
   #alignbar #alignGmap { flex: 1.5; }
   #alignbar #alignDel { flex: 1.3; font-size: 15px; padding: 0 2px; white-space: nowrap; }
   #alignbar #alignHide { flex: 0.85; font-size: 15px; padding: 0 2px; white-space: nowrap; }
+  #alignbar #alignTwo { font-size: 15px; padding: 0 2px; white-space: nowrap; }
   #alignbar button.on { background: #e8f0fe; border-color: #1a73e8; }
   #alignTop #alignCancel { flex: none; min-height: 40px; padding: 0 14px; font-size: 15px; }
   #alignTop .set button { min-height: 38px; font-size: 14px; }
@@ -170,6 +171,7 @@
   <div id="alignTop"><div class="trow"><div id="alignInfo"></div><button id="alignCancel" type="button">やめる</button></div><div id="alignSet" class="trow set" hidden><button id="nudgeStep" type="button" title="動かす幅を替える">1 画素</button><button id="rotStep" type="button" title="回す角度を替える">1°</button><button id="scaleStep" type="button" title="拡大・縮小の幅を替える">1%</button><button id="rotScope" type="button" title="回転・縮尺を保存する範囲を替える">この図面</button></div></div>
   <div id="alignNudge" class="arow nudge" hidden><button id="nudgeL" type="button" title="枠を左へ">◀</button><button id="nudgeU" type="button" title="枠を上へ">▲</button><button id="nudgeD" type="button" title="枠を下へ">▼</button><button id="nudgeR" type="button" title="枠を右へ">▶</button><button id="rotL" type="button" title="枠を左まわりに回す">↺</button><button id="rotR" type="button" title="枠を右まわりに回す">↻</button><button id="scaleM" type="button" title="枠を縮小する">－</button><button id="scaleP" type="button" title="枠を拡大する">＋</button></div>
   <div class="arow"><button id="alignDel" type="button" class="danger" hidden title="十字の下の筆の目印を消す">目印を消す</button><button id="alignHide" type="button" hidden title="十字の下の筆を、見えなくする（データは消さない）">不可視</button><button id="alignNext" type="button" title="目印のない図面へ行く">次の図面</button><button id="alignGo" type="button" class="primary" hidden>この筆を合わせる</button><button id="alignBack" type="button" hidden>選び直す</button><button id="alignGmap" type="button" hidden title="Google に、この番地の位置を聞いて、十字からの青い線で見せる">Gmapガイド</button><button id="alignOk" type="button" class="primary" hidden>決定</button></div>
+  <div id="alignTwoRow" class="arow" hidden><button id="alignTwo" type="button" title="同じ図面の目印を 2 つ選んで、その 2 つにぴったり合う角度と縮尺にする">2点で角度・縮尺を合わせる</button></div>
 </div>
 <div id="pickbar" hidden><span id="pickText"></span><button id="pickMove" type="button" title="動かす">移</button><button id="pickClose" type="button" title="選びを解く">✕</button><button id="pickOk" type="button" hidden>決定</button><button id="pickCancel" type="button" hidden>やめる</button></div>
 <div id="undo" hidden><span id="undoText"></span><button id="undoBtn" type="button">元に戻す</button></div>
@@ -2063,6 +2065,7 @@ const PARCEL_CELL = 0.002;        // 枠を引くための格子の大きさ（�
 const PARCEL_RETRY_MS = 60000;    // 読み込みに失敗したら、この間は引き直さない（地図を動かすたびに通信しない）
 // 距離の方式（図面番号 sheet の無い筆だけ。sheet のある筆は、同じ図面ぜんたいが同じだけ動く: sheetShiftAt）
 const PARCEL_ANCHOR_FLAT_M = 150, PARCEL_ANCHOR_FADE_M = 400, PARCEL_ANCHOR_MAX_M = 500, PARCEL_ANCHOR_BAND_K = 1.6;   // 目印の補正: 150 m 以内は目印と同じだけ動かし、400 m（動かす量が大きいときは、もっと遠く。最大 950 m）で 0 に（なめらかに）。動かす量が大きいと、減らす帯を広げる（帯の幅 ≥ 動かす量 × 1.6。滑らかな減り方の傾きは最大で 1.5 ÷ 帯の幅なので、動かす量が帯の幅の 2/3 を超えると、隣どうしの前後が入れ替わる）。目印の筆が、置いた点から 500 m を超えて離れていたら、その目印は使わない
+const PARCEL_TWO_MIN_M = 50;   // 「2点で合わせる」: 選んだ 2 つの目印の筆の、元の位置どうしが、この距離（m）より近いと、角度を決められない（目で合わせた位置の数 m の誤差が、角度の数度の誤差になる）
 const PARCEL_FIT_MIN_M = 100, PARCEL_FIT_K_MIN = 0.5, PARCEL_FIT_K_MAX = 2;   // 図面の当てはめ（目印が 2 つ以上）: 目印の筆の元の位置どうしが、この距離（m）より近いと、当てはめない（数 m の置き間違いが、角度・縮尺に大きく効く: 2 点 40 m で、角度 約 6°・縮尺 約 10 %）。当てはめた倍率が 0.5〜2 の外でも、当てはめない（置き間違いのしるし）
 const PARCEL_SHEET_SOFT_M = 20;   // 同じ図面に目印が複数あるときの重み（1 ÷ (距離² + これ²)）の、なだらかさ（m）。目印のすぐそばで 0 割りにならず、近い目印を強く引き寄せるが、数 m の置き間違いで 1 つの筆だけ不自然に動くことも避ける
 const PARCEL_FETCH_MS = 60000;    // 1 ファイルの読み込み（通信と本文の受け取り）の時間切れ。返らない通信で待ち続けない
@@ -2920,8 +2923,8 @@ function alignRender() {   // 画面の下の帯: 字は 1〜2 行だけ（ス�
     for (const st of alignSets()) { all += st.d.sheets || 0; anc += st.d.sheetsAnch || 0; }
     const fr = alignFitRes(align.hit);
     const ha = align.hit && align.hit.f.s && align.hit.d.hand ? align.hit.d.hand.get(align.hit.f.s) : null;   // 手で合わせ終えた図面の、基準の目印
-    parts.push(!align.hit && align.ht ? alignParcelName(align.ht.f) + "（番号のない筆）" : align.hit ? alignParcelName(align.hit.f) + (alignHasAnchor() ? " 目印あり" + (fr !== undefined ? "（当てはめから " + fr.toFixed(1) + " m）" : ha ? (ha.f === align.hit.f ? "（基準）" : "（ガイド）") : "") : " 目印なし") : "十字を筆の中に置く");
-    if (all) parts.push("目印のある図面 " + anc + "/" + all);
+    parts.push(align.two ? alignTwoText() : !align.hit && align.ht ? alignParcelName(align.ht.f) + "（番号のない筆）" : align.hit ? alignParcelName(align.hit.f) + (alignHasAnchor() ? " 目印あり" + (fr !== undefined ? "（当てはめから " + fr.toFixed(1) + " m）" : ha ? (ha.f === align.hit.f ? "（基準）" : "（ガイド）") : "") : " 目印なし") : "十字を筆の中に置く");
+    if (all && !align.two) parts.push("目印のある図面 " + anc + "/" + all);
     if (parcelLoading()) parts.push("読み込み中…");
     else if (!alignSets().length) parts.push("筆のデータなし（地図を動かす）");
   } else if (c) {
@@ -2939,14 +2942,17 @@ function alignRender() {   // 画面の下の帯: 字は 1〜2 行だけ（ス�
   }
   if (align.err) parts.push(align.err);
   $("alignInfo").textContent = parts.join("　");
+  const tw = pick && !!align.two;   // 2 点選びの間は、［この筆を合わせる］を［この目印を選ぶ］にして、ほかのボタンは隠す
   $("alignNudge").hidden = pick; $("alignSet").hidden = pick;
-  $("alignNext").hidden = !pick; $("alignGo").hidden = !pick; $("alignOk").hidden = pick; $("alignBack").hidden = pick; $("alignGmap").hidden = pick;
+  $("alignNext").hidden = !pick || tw; $("alignGo").hidden = !pick; $("alignOk").hidden = pick; $("alignBack").hidden = pick; $("alignGmap").hidden = pick;
   $("alignNext").disabled = align.busy || parcelLoading() || !alignSets().length;
-  $("alignHide").hidden = !pick; $("alignHide").disabled = align.busy || !(align.hit || align.ht);   // 選び中だけ。十字の下に筆（番号のない筆も）があるときだけ押せる
-  $("alignDel").hidden = !pick; $("alignDel").disabled = align.busy || !alignHasAnchor();   // 選び中だけ。十字の下の筆に目印があるときだけ押せる（場所を動かしても、ボタンの並びは変わらない）
+  $("alignHide").hidden = !pick || tw; $("alignHide").disabled = align.busy || !(align.hit || align.ht);   // 選び中だけ。十字の下に筆（番号のない筆も）があるときだけ押せる
+  $("alignDel").hidden = !pick || tw; $("alignDel").disabled = align.busy || !alignHasAnchor();   // 選び中だけ。十字の下の筆に目印があるときだけ押せる（場所を動かしても、ボタンの並びは変わらない）
   $("alignGmap").disabled = align.busy || !!align.gmAsking || !map;
   $("alignGmap").className = align.gmOn ? "on" : "";   // 出している間は、色を付ける
-  $("alignGo").disabled = !align.hit || align.busy;
+  $("alignGo").disabled = tw ? align.busy || !!alignTwoWhy(align.hit) : !align.hit || align.busy;
+  $("alignGo").textContent = tw ? "この目印を選ぶ" : "この筆を合わせる";
+  $("alignTwoRow").hidden = !pick; $("alignTwo").disabled = align.busy || !alignSets().length; $("alignTwo").className = tw ? "on" : ""; $("alignTwo").textContent = tw ? "2点選びをやめる" : "2点で角度・縮尺を合わせる";
   $("alignOk").disabled = align.busy; $("alignBack").disabled = align.busy; $("alignCancel").disabled = align.busy;
   const noRot = !pick && !align.fix.f.s;
   $("rotL").disabled = $("rotR").disabled = $("rotStep").disabled = $("rotScope").disabled = $("scaleM").disabled = $("scaleP").disabled = $("scaleStep").disabled = align.busy || noRot;
@@ -3000,6 +3006,7 @@ function alignExit() {
 }
 function alignGoFit() {   // 「この筆を合わせる」: 十字の下の筆を選び、枠を十字に付ける（目印があれば、その位置から）
   if (!align || align.phase !== "pick" || !align.hit || align.busy) return;
+  if (align.two) { alignTwoPick(); return; }   // 2 点選びの間は、目印を選ぶ
   const { file, d, f } = align.hit, ex = alignExisting(file, f, d), fit = f.s && d.fits ? d.fits.get(f.s) : undefined, same = f.s ? d.feats.filter(x => x.s === f.s && !x.x) : [];   // fit: 目印から当てはめた図面（角度・縮尺のボタンは使えない）
   align = { phase: "fit", fix: { file, d, f, ex, fit, ns: same.length, mates: same.filter(x => x !== f) }, hit: null, step: align.step, rs: align.rs, ra: align.ra && !(d.free && f.s), ss: align.ss, rd: 0, sd: 0, busy: false, err: "", gz: null };   // sd: 今回、枠を拡大・縮小した分（％。足し引き。決定で保存）・rd: 今回、枠を回した角度（度。右まわりが正。決定で保存）   // ns: 同じ図面の筆の数（帯に出す）。mates: 同じ図面のほかの筆（画面に固定の細い枠で見せる）
   alignDrawHit();   // 選び中の青い枠を消す（合わせ中は、画面に固定の枠を使う）
@@ -3151,6 +3158,84 @@ async function alignCommit() {   // 「決定」: 十字の下の位置を、そ
     if (align === me) { me.busy = false; me.err = "保存できなかった: " + anchorErr(e); alignRender(); }
   }
 }
+function twoPointFit(p1, p2) {   // 目印を 2 つ（p.f: 筆の元の位置 rlo / rla・p.a: 目印の位置 lat / lng）。2 点にぴったり合う角度（右まわりが正）と倍率。近すぎる・倍率が 0.5〜2 の外なら { err }
+  const kx = Math.cos(p1.f.rla * Math.PI / 180) * 111320, ky = 111320;
+  const zx = (p2.f.rlo - p1.f.rlo) * kx, zy = (p2.f.rla - p1.f.rla) * ky, wx = (p2.a.lng - p1.a.lng) * kx, wy = (p2.a.lat - p1.a.lat) * ky, dn = zx * zx + zy * zy, dist = Math.sqrt(dn);
+  if (dist < PARCEL_TWO_MIN_M) return { err: "2 つの筆が近すぎる（元の位置で " + Math.round(dist) + " m。" + PARCEL_TWO_MIN_M + " m 以上離れた目印を選ぶ）" };
+  const ar = (zx * wx + zy * wy) / dn, ai = (zx * wy - zy * wx) / dn, k = Math.hypot(ar, ai);   // 複素数の比 w / z（実部 = cos × 倍率・虚部 = sin × 倍率）。sheetFit の、2 点のときと同じ
+  if (!(k >= PARCEL_FIT_K_MIN && k <= PARCEL_FIT_K_MAX)) return { err: "倍率が " + k.toFixed(2) + " 倍になる（0.5〜2 倍まで）。目印の位置を確かめる" };
+  return { deg: -Math.atan2(ai, ar) * 180 / Math.PI, k, dist };
+}
+function twoSpread(p1, p2, ft) {   // 選んだ 2 点に合わせたとき、同じ図面のほかの目印が、目印の位置から何 m ずれるか（最大・件数）。ほかに目印が無ければ null。選んだ組がよかったか（遠い 2 点か）を、すぐ見分けるため
+  if (!parcelIdx) return null;
+  const kx = Math.cos(p1.f.rla * Math.PI / 180) * 111320, ky = 111320, th = ft.deg * Math.PI / 180, ar = ft.k * Math.cos(th), ai = -ft.k * Math.sin(th);
+  let max = 0, n = 0;
+  for (const a of parcelIdx.anchors) {
+    if (a.file !== p1.file || a === p1.a || a === p2.a) continue;
+    const f = p1.d.feats.find(x => x.s === p1.f.s && !x.x && x.c === a.chiban && (!a.area || x.a === a.area));
+    if (!f) continue;
+    const zx = (f.rlo - p1.f.rlo) * kx, zy = (f.rla - p1.f.rla) * ky;
+    max = Math.max(max, Math.hypot(ar * zx - ai * zy - (a.lng - p1.a.lng) * kx, ai * zx + ar * zy - (a.lat - p1.a.lat) * ky));
+    n++;
+  }
+  return n ? { max, n } : null;
+}
+function alignTwoWhy(h) {   // 2 点選び: 十字の下の筆を、目印として選べない理由（選べるときは ""）
+  const t = align && align.two;
+  if (!t || !h) return "十字を筆の中に置く";
+  if (!h.f.s) return "図面番号がない（角度・縮尺を持てない）";
+  if (!alignExisting(h.file, h.f, h.d)) return "目印なし";
+  if (t.first) {
+    if (h.f === t.first.f) return "1 つ目と同じ筆";
+    if (h.file !== t.first.file || h.f.s !== t.first.f.s) return "1 つ目と別の図面";
+  }
+  return "";
+}
+function alignTwoText() { const t = align.two, h = align.hit, w = alignTwoWhy(h); return "2点で合わせる " + (t.first ? "2/2（1つ目 " + alignParcelName(t.first.f) + "）" : "1/2") + "　" + (h ? alignParcelName(h.f) + " " + (w || "目印あり") : "目印のある筆に十字を置く"); }
+function alignTwoToggle() {   // ［2点で角度・縮尺を合わせる］: 2 点選びを始める・やめる
+  if (!align || align.phase !== "pick" || align.busy) return;
+  align.two = align.two ? null : { first: null };
+  align.err = "";
+  alignRender();
+}
+function alignTwoPick() {   // 2 点選びの［この目印を選ぶ］: 十字の下の筆を、1 つ目・2 つ目として選ぶ。2 つ目で書く
+  if (!align || align.phase !== "pick" || !align.two || align.busy || anchorBusy || !align.hit || alignTwoWhy(align.hit)) return;
+  const h = align.hit, p = { file: h.file, d: h.d, f: h.f, a: alignExisting(h.file, h.f, h.d) };
+  align.err = "";
+  if (!align.two.first) { align.two = { first: p }; alignRender(); return; }
+  return alignTwoApply(align.two.first, p);
+}
+async function alignTwoApply(p1, p2) {   // 選んだ 2 つの目印にぴったり合う角度・倍率を、この図面だけの値として書き、1 つ目（すでに基準が 2 つのどちらかなら、それ）を基準にする（同じ図面のほかの目印は、ガイド）
+  const me = align, s = p1.f.s, ft = twoPointFit(p1, p2);
+  if (ft.err) { me.err = ft.err; alignRender(); return; }
+  const sp = twoSpread(p1, p2, ft);
+  me.busy = true; anchorBusy = true; me.err = ""; alignRender();
+  try {
+    const cfg = ghCfg();
+    if (!cfg) throw new Error("トークンが未設定");
+    if (cfg.r !== alignRepo) throw new Error("リポが変わった。やめて、やり直してほしい");
+    const k1 = anchorKey(p1.a), k2 = anchorKey(p2.a), free = !!p1.d.free;
+    const next = await anchorsWrite(cfg, doc => {
+      const cur = parseAnchorList(doc.anchors), same = a => cur.some(x => anchorKey(x) === anchorKey(a) && x.lat === a.lat && x.lng === a.lng);
+      if (!same(p1.a) || !same(p2.a)) { const err = new Error("目印が変わっていた。選び直して"); err.fresh = doc; throw err; }   // 別の端末・設定の窓で動かされた目印から、角度を決めない
+      const man0 = doc.manual && typeof doc.manual === "object" && !Array.isArray(doc.manual) ? doc.manual : {};
+      const r = rotationEdit(doc, false, s, () => normDeg(ft.deg - (free ? 0 : parseRotation(doc.rotation).all)));   // 図面ごとの値 = 2 点に合う角度 − 全図面の分（土台を掛けないファイルは、そのまま）。置き換えるので、押し直しても二重にならない
+      const c = scaleEdit(r, false, s, () => normK(ft.k / (free ? 1 : parseScale(doc.scale).all)));
+      return { ...c, manual: { ...man0, [s]: man0[s] === k2 ? k2 : k1 } };
+    });
+    parcelAnchorsChanged(next);
+    if (align === me) {
+      align = { phase: "pick", hit: null, ht: null, step: me.step, rs: me.rs, ra: me.ra, ss: me.ss, busy: false, err: "" };
+      alignDrawHit();
+      alignRender();
+    }
+    showToast("2点に合わせた: " + p1.a.chiban + " と " + p2.a.chiban + "　角度 " + degText(normDeg(ft.deg)) + "　縮尺 " + pctText(normK(ft.k)) + (sp ? "　ほかの目印 " + sp.n + " 件とのずれ 最大 " + sp.max.toFixed(1) + " m" : ""));
+    parcelRefresh();
+  } catch (e) {
+    if (e && e.fresh) { parcelAnchorsChanged(e.fresh); parcelRefresh(); if (align === me) me.two = { first: null }; }   // 読み直した最新の目印で、1 つ目から選び直す
+    if (align === me) { me.busy = false; me.err = "合わせられなかった: " + anchorErr(e); alignRender(); }
+  } finally { anchorBusy = false; renderParcelDlg(); }
+}
 async function alignHide() {   // 選び中の［不可視］: 十字の下の筆を、見えなくする（anchors.json の hidden に足す。データは消さない。同じ番号・区域の筆は、すべて）。設定の窓の「戻す」で戻る
   if (!align || align.phase !== "pick" || align.busy || anchorBusy || !map) return;
   const t = align.hit || align.ht;
@@ -3300,6 +3385,7 @@ $("alignGo").onclick = alignGoFit;
 $("alignNext").onclick = alignNext;
 $("alignDel").onclick = alignDelete;
 $("alignHide").onclick = alignHide;
+$("alignTwo").onclick = alignTwoToggle;
 $("alignOk").onclick = alignCommit;
 $("alignBack").onclick = alignBack;
 $("alignCancel").onclick = alignExit;
