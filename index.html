@@ -2857,10 +2857,6 @@ function nudgeCenter(lat, lng, z, dx, dy) {   // 中心を、画面で (dx, dy) 
   const p = mercPx(lat, lng, z);
   return mercLatLng(p[0] + dx, p[1] + dy, z);
 }
-function offsetText(la0, lo0, la1, lo1) {   // 「東 +12.3 m・北 −4.5 m（13.1 m）」: (la0, lo0) から (la1, lo1) へ
-  const e = (lo1 - lo0) * Math.cos((la0 + la1) / 2 * Math.PI / 180) * 111320, n = (la1 - la0) * 111320, sg = v => (v < 0 ? "−" : "+") + Math.abs(v).toFixed(1);
-  return "東 " + sg(e) + " m・北 " + sg(n) + " m（" + Math.hypot(e, n).toFixed(1) + " m）";
-}
 function ringHas(r, lo, la) {   // 点が、輪（[経度, 緯度, …] の並び）の中か
   let inside = false;
   for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
@@ -3200,16 +3196,9 @@ function alignRender() {   // 画面の下の帯: 字は 1〜2 行だけ（ス�
     else if (!alignSets().length) parts.push("筆のデータなし（地図を動かす）");
   } else if (c) {
     const f = align.fix.f;
-    parts.push(alignParcelName(f) + "　元から " + offsetText(f.rla, f.rlo, c.lat(), c.lng()));
-    if (align.fix.ex) parts.push("目印から " + offsetText(align.fix.ex.lat, align.fix.ex.lng, c.lat(), c.lng()));
+    parts.push(alignParcelName(f));   // 合わせ中の字は、筆の名前だけ（元の位置・目印・角度・縮尺からの差は、出さない: 画面が狭いので）
     if (align.gmOn && align.gm) parts.push("Gmapまで " + Math.round(metersBetween(c.lat(), c.lng(), align.gm.lat, align.gm.lng)) + " m");
-    if (f.s) {
-      if (align.fix.fit) parts.push("自動（目印 " + align.fix.fit.n + " 件の当てはめから。回す・拡大縮小は、ここから）");
-      const saved = Math.round(alignRotBase() * 100) / 100;   // 画面の枠を作ったときの角度
-      if (saved || align.rd) parts.push("角度 " + degText(saved) + (align.rd ? " → " + degText(normDeg(saved + align.rd)) : ""));
-      const sb = alignSclBase();   // 画面の枠を作ったときの倍率
-      if (Math.round((sb - 1) * 1e4) || align.sd) parts.push("縮尺 " + pctText(sb) + (align.sd ? " → " + pctText(normK(1 + ((sb - 1) * 100 + align.sd) / 100)) : ""));
-    }
+    if (f.s && align.fix.fit) parts.push("自動（目印 " + align.fix.fit.n + " 件の当てはめから。回す・拡大縮小は、ここから）");
   }
   if (align.err) parts.push(align.err);
   $("alignInfo").textContent = parts.join("　");
@@ -3235,7 +3224,6 @@ function alignRender() {   // 画面の下の帯: 字は 1〜2 行だけ（ス�
   $("alignCutSwap").hidden = !sm || !cut || cut.step !== 3; $("alignCutSwap").disabled = align.busy || !!(cut && cut.plan && cut.plan.err);
   $("alignCutOk").hidden = !sm || !cut || cut.step !== 3; $("alignCutOk").disabled = align.busy || anchorBusy || !(cut && cut.plan && !cut.plan.err);
   alignCutDraw();
-  $("alignInfo").style.minHeight = pick ? "" : "3.9em";   // 合わせ中は字が増えやすい（元から・目印から・角度・縮尺）。3 行ぶんは先に取っておき、行が増減しても地図が揺れないように
   $("alignOk").disabled = align.busy; $("alignBack").disabled = align.busy; $("alignCancel").disabled = align.busy;
   const noRot = !pick && !align.fix.f.s;
   $("rotL").disabled = $("rotR").disabled = $("rotStep").disabled = $("rotScope").disabled = $("scaleM").disabled = $("scaleP").disabled = $("scaleStep").disabled = align.busy || noRot;
