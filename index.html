@@ -2149,7 +2149,7 @@ function parseParcelIndex(text) {   // 目録: { files: [{ file, count, bbox, ar
   }
   if (!files.length) return null;
   const anchors = parseAnchorList(j.anchors);   // 目印（目録に写したもの。anchors.json が読めたら、そちらを使う: parcelIndex）
-  return { files, anchors, rotation: parseRotation(null), scale: parseScale(null), manual: parseManual(null), hidden: parseHidden(null), anchorsKnown: Array.isArray(j.anchors), anchorsSrc: "index.json", credit: typeof j.credit === "string" ? j.credit : "", creditFull: typeof j.credit_full === "string" ? j.credit_full : "" };
+  return { files, anchors, rotation: parseRotation(null), scale: parseScale(null), manual: parseManual(null), bases: parseBases(null), hidden: parseHidden(null), anchorsKnown: Array.isArray(j.anchors), anchorsSrc: "index.json", credit: typeof j.credit === "string" ? j.credit : "", creditFull: typeof j.credit_full === "string" ? j.credit_full : "" };
 }
 let parcelGen = 0;   // parcelReset のたびに増える。読み込み中だった古い呼び出しが、あとから結果を書き込まないように
 async function parcelIndex() {
@@ -2164,7 +2164,7 @@ async function parcelIndex() {
       const idx = parseParcelIndex(it);
       if (!idx) throw new Error("筆の目録を読めない");
       const adoc = at ? anchorsDocParse(at) : null;
-      if (adoc) { idx.anchors = parseAnchorList(adoc.anchors); idx.rotation = parseRotation(adoc.rotation); idx.scale = parseScale(adoc.scale); idx.manual = parseManual(adoc.manual); idx.hidden = parseHidden(adoc.hidden); idx.anchorsKnown = true; idx.anchorsSrc = "anchors.json"; }   // 角度・縮尺も anchors.json にある（目録の写しには無い。anchors.json が読めないときは、角度・縮尺なし）
+      if (adoc) { idx.anchors = parseAnchorList(adoc.anchors); idx.rotation = parseRotation(adoc.rotation); idx.scale = parseScale(adoc.scale); idx.manual = parseManual(adoc.manual); idx.bases = parseBases(adoc.bases); idx.hidden = parseHidden(adoc.hidden); idx.anchorsKnown = true; idx.anchorsSrc = "anchors.json"; }   // 角度・縮尺も anchors.json にある（目録の写しには無い。anchors.json が読めないときは、角度・縮尺なし）
       if (gen === parcelGen) parcelIdx = idx;
       return idx;
     })().catch(e => { if (gen === parcelGen) { parcelIdxFail = Date.now(); parcelIdxErr = e.message || String(e); parcelStatus = parcelIdxErr; parcelIdxP = null; } throw e; });
@@ -2310,7 +2310,7 @@ async function parcelData(file) {   // 1 地区のデータ（読み込み済み
       const cfg = ghCfg();
       if (!cfg) throw new Error("トークンが未設定");
       const idx = await parcelIndex();   // 目印は anchors.json（読めないときだけ、目録の写し）にある。目録が読めないときは、位置の合っていないデータを黙って使わず、失敗にする（引き直しは 1 分後）
-      const d = buildParcels(JSON.parse(await parcelText(cfg, file)), idx.anchors.filter(a => a.file === file), idx.rotation, idx.scale, idx.manual, hiddenOf(idx.hidden, file));
+      const d = buildParcels(JSON.parse(await parcelText(cfg, file)), idx.anchors.filter(a => a.file === file).concat(frozenAnchors(idx, file)), idx.rotation, idx.scale, idx.manual, hiddenOf(idx.hidden, file));
       e.data = d;
       return d;
     })().catch(err => { e.failAt = Date.now(); e.err = err.message || String(err); if (parcelFiles.get(file) === e) parcelStatus = e.err; e.p = null; throw err; });
@@ -2689,6 +2689,12 @@ function parseManual(o) {   // anchors.json の manual: { 図面番号: 基準�
   for (const [k, v] of Object.entries(o)) if (typeof v === "string" && v) out.set(k, v);
   return out;
 }
+function parseBases(o) {   // anchors.json の bases: { 図面番号: 基準の目印の控え { file, chiban, area, lat, lng } }。manual の基準の目印を消したあとも、図面を元の位置に戻さず、止めておくための控え。形の違うものは捨てる
+  const out = new Map();
+  if (!o || typeof o !== "object" || Array.isArray(o)) return out;
+  for (const [k, v] of Object.entries(o)) { const a = parseAnchorList([v])[0]; if (k && a) out.set(k, a); }
+  return out;
+}
 function normK(x) { return Math.min(2, Math.max(0.5, Math.round(x * 1e4) / 1e4)); }   // 倍率は 0.5〜2・0.0001 刻み
 function parseScale(o) {   // anchors.json の scale: { all: 全図面の倍率, sheets: { 図面番号: その図面だけの倍率 } }（1 = そのまま。1.1 = 10 % 大きく）。形の違うもの・0.5〜2 の外・1 は捨てる
   const out = { all: 1, sheets: new Map() };
@@ -2815,11 +2821,35 @@ function anchorsDocSet(doc, a, isSame) {   // 同じ筆（file・chiban・area �
   if (!done) list.push({ file: a.file, chiban: a.chiban, area: a.area, lat: a.lat, lng: a.lng, memo: a.memo || "" });
   return { ...doc, anchors: list };
 }
-function anchorsDocDel(doc, k) {   // 目印を 1 つ消す。その目印を基準にしていた図面の manual の欄も外す（基準が無いまま残さない）
-  const out = { ...doc, anchors: doc.anchors.filter(x => !(x && typeof x === "object" && anchorKey(x) === k)) };
-  if (doc.manual && typeof doc.manual === "object" && !Array.isArray(doc.manual)) out.manual = Object.fromEntries(Object.entries(doc.manual).filter(([, v]) => v !== k));
+function anchorsDocSync(doc) {   // 手で合わせた図面（manual）の基準の目印の控え（bases: 図面番号 → その目印の位置）を、いまの目印に合わせる。目印があれば、その位置を写す。目印が消えていれば、前の控えを残す（図面の位置を止めておくため）。manual に無い図面の控えは捨てる。manual も bases も無ければ、文書をそのまま返す
+  const man = doc.manual && typeof doc.manual === "object" && !Array.isArray(doc.manual) ? doc.manual : null;
+  const old = doc.bases && typeof doc.bases === "object" && !Array.isArray(doc.bases) ? doc.bases : null;
+  if (!man && !old) return doc;
+  const cur = parseAnchorList(doc.anchors), out = {};
+  for (const [sheet, k] of Object.entries(man || {})) {
+    if (typeof k !== "string" || !k) continue;
+    const a = cur.find(x => anchorKey(x) === k) || (old ? parseAnchorList([old[sheet]]).find(x => anchorKey(x) === k) : undefined);
+    if (a) out[sheet] = { file: a.file, chiban: a.chiban, area: a.area, lat: a.lat, lng: a.lng };
+  }
+  const next = { ...doc };
+  if (Object.keys(out).length) next.bases = out; else delete next.bases;
+  return next;
+}
+function anchorsDocDel(doc, k) {   // 目印を 1 つ消す。基準だった図面は、manual の欄を残し、消す前の位置を bases に控える（図面の位置・角度・縮尺を、元のデータの位置に戻さない）。止めを外すのは、anchorsDocRelease
+  const x = anchorsDocSync(doc);
+  return { ...x, anchors: x.anchors.filter(y => !(y && typeof y === "object" && anchorKey(y) === k)) };
+}
+function anchorsDocRelease(doc, sheet) {   // 手で合わせた図面の止めを外す（manual と bases から、その図面の欄を外す。図面は、目印からの自動の当てはめ・元の位置に戻る）
+  const out = { ...doc };
+  for (const f of ["manual", "bases"]) if (doc[f] && typeof doc[f] === "object" && !Array.isArray(doc[f])) { const m = { ...doc[f] }; delete m[sheet]; if (Object.keys(m).length) out[f] = m; else delete out[f]; }
   return out;
 }
+function frozenBases(idx) {   // 基準の目印が消えているのに、控えで止めている図面: [{ sheet, a }]
+  const live = new Set(idx.anchors.map(anchorKey)), seen = new Set(), out = [];
+  for (const [sheet, a] of idx.bases || []) { const k = anchorKey(a); if (idx.manual && idx.manual.get(sheet) === k && !live.has(k) && !seen.has(k)) { seen.add(k); out.push({ sheet, a }); } }
+  return out;
+}
+function frozenAnchors(idx, file) { return frozenBases(idx).filter(x => x.a.file === file).map(x => x.a); }   // 控えの目印（読み込むときだけ、目印として足す。地図には描かない）
 function anchorsDocHide(doc, k) {   // 筆を不可視にする（hidden に鍵を足す。ほかの欄は残す。元の文書は変えない）
   const cur = Array.isArray(doc.hidden) ? doc.hidden.filter(x => typeof x === "string" && x) : [];
   return { ...doc, hidden: cur.includes(k) ? cur : [...cur, k] };
@@ -2842,7 +2872,7 @@ async function anchorsWrite(cfg, mutate) {   // anchors.json を読み直して�
       doc = anchorsDocParse(b64ToText(j.content));
       if (!doc) throw new Error("anchors.json の形が違う（手で直してほしい）");
     } else if (res.status !== 404) throw new Error(ghError(res));
-    const next = mutate(doc);
+    const next = anchorsDocSync(mutate(doc));   // 手で合わせた図面の基準の控えを、いまの目印に合わせて書く
     const put = await ghReq(cfg, "PUT", { message: "Update parcel anchors", content: textToB64(JSON.stringify(next, null, 2) + "\n"), ...(sha ? { sha } : {}) }, path);
     if (put.ok) return next;
     if (put.status === 409 || (put.status === 422 && !sha)) continue;
@@ -2851,7 +2881,7 @@ async function anchorsWrite(cfg, mutate) {   // anchors.json を読み直して�
   throw new Error("書き込みが競合し続けた。もう一度試してほしい");
 }
 function parcelAnchorsChanged(doc) {   // 書いた目印を、すぐ地図に反映する: 読み込み済みの地区を捨てて、新しい目印で作り直させる
-  if (parcelIdx) { parcelIdx = { ...parcelIdx, anchors: parseAnchorList(doc.anchors), rotation: parseRotation(doc.rotation), scale: parseScale(doc.scale), manual: parseManual(doc.manual), hidden: parseHidden(doc.hidden), anchorsKnown: true, anchorsSrc: "anchors.json" }; parcelFiles.clear(); parcelSeq++; }
+  if (parcelIdx) { parcelIdx = { ...parcelIdx, anchors: parseAnchorList(doc.anchors), rotation: parseRotation(doc.rotation), scale: parseScale(doc.scale), manual: parseManual(doc.manual), bases: parseBases(doc.bases), hidden: parseHidden(doc.hidden), anchorsKnown: true, anchorsSrc: "anchors.json" }; parcelFiles.clear(); parcelSeq++; }
   else parcelReset();
 }
 function localDate(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }   // 端末の日付（toISOString は UTC で、日本の 9 時前は前の日になる）
@@ -3276,7 +3306,7 @@ async function alignDelete() {   // 選び中の「目印を消す」: 十字の
   if (!align || align.phase !== "pick" || align.busy || anchorBusy || !map || !align.hit) return;
   const me = align, { file, d, f } = me.hit, a = alignExisting(file, f, d);
   if (!a) return;
-  if (!confirm("目印「" + alignLabelOf(a) + "」を消す？（その図面に、ほかの目印が無ければ、図面の筆は元のデータの位置に戻る（保存した角度・縮尺は、そのまま掛かる）。図面番号の無い筆データでは、近くの筆が戻る）")) return;
+  if (!confirm("目印「" + alignLabelOf(a) + "」を消す？（手で合わせた図面は、基準の目印を消しても、位置・角度・縮尺がそのまま残る（設定の窓から止めを外せる）。目印から自動で当てはめている図面は、残った目印で当てはめ直し、目印が無くなれば、元のデータの位置に戻る（保存した角度・縮尺は、そのまま掛かる）。図面番号の無い筆データでは、近くの筆が戻る）")) return;
   me.busy = true; anchorBusy = true; me.err = ""; alignRender();
   try {
     const cfg = ghCfg();
@@ -3314,6 +3344,16 @@ function renderAnchorList() {   // 設定の窓: 登録済みの目印と、消�
     t.textContent = r.text;
     b.type = "button"; b.textContent = r.scale ? "戻す" : "0 に戻す"; b.className = "danger"; b.style.cssText = "padding:4px 10px;font-size:13px";
     b.onclick = () => (r.scale ? scaleReset : rotationReset)(r.all, r.sheet);
+    row.append(t, b);
+    box.append(row);
+  }
+  for (const { sheet, a } of frozenBases(parcelIdx)) {   // 基準の目印は消したが、図面は、その位置で止めてある
+    const row = document.createElement("div"), t = document.createElement("span"), b = document.createElement("button");
+    row.style.cssText = "display:flex;align-items:center;gap:8px;margin-top:4px";
+    t.style.cssText = "flex:1;min-width:0;word-break:break-all";
+    t.textContent = "図面 " + sheet + " は、消した目印 " + alignLabelOf(a) + "の位置で止めてある";
+    b.type = "button"; b.textContent = "外す"; b.className = "danger"; b.style.cssText = "padding:4px 10px;font-size:13px";
+    b.onclick = () => anchorRelease(sheet);
     row.append(t, b);
     box.append(row);
   }
@@ -3366,9 +3406,23 @@ async function scaleReset(all, sheet) {   // 設定の窓: 保存済みの縮尺
   } catch (e) { $("anchorMsg").textContent = "戻せなかった: " + anchorErr(e); }
   finally { anchorBusy = false; renderParcelDlg(); }
 }
+async function anchorRelease(sheet) {   // 設定の窓: 消した基準の目印で止めてあった図面の、止めを外す
+  if (anchorBusy) return;
+  if (!confirm("図面 " + sheet + " の止めを外す？（図面は、残った目印からの自動の当てはめに戻る。目印が足りなければ、元のデータの位置に戻る。保存した角度・縮尺は、そのまま掛かる）")) return;
+  const cfg = ghCfg();
+  if (!cfg) { $("anchorMsg").textContent = "トークンが未設定"; return; }
+  anchorBusy = true; $("anchorMsg").textContent = "外している…";
+  try {
+    const next = await anchorsWrite(cfg, doc => anchorsDocRelease(doc, sheet));
+    parcelAnchorsChanged(next);
+    $("anchorMsg").textContent = "外した: 図面 " + sheet;
+    parcelRefresh();
+  } catch (e) { $("anchorMsg").textContent = "外せなかった: " + anchorErr(e); }
+  finally { anchorBusy = false; renderParcelDlg(); }
+}
 async function anchorDelete(a) {
   if (anchorBusy) return;
-  if (!confirm("目印「" + alignLabelOf(a) + "」を消す？（その図面に、ほかの目印が無ければ、図面の筆は元のデータの位置に戻る（保存した角度・縮尺は、そのまま掛かる）。図面番号の無い筆データでは、近くの筆が戻る）")) return;
+  if (!confirm("目印「" + alignLabelOf(a) + "」を消す？（手で合わせた図面は、基準の目印を消しても、位置・角度・縮尺がそのまま残る（設定の窓から止めを外せる）。目印から自動で当てはめている図面は、残った目印で当てはめ直し、目印が無くなれば、元のデータの位置に戻る（保存した角度・縮尺は、そのまま掛かる）。図面番号の無い筆データでは、近くの筆が戻る）")) return;
   const cfg = ghCfg();
   if (!cfg) { $("anchorMsg").textContent = "トークンが未設定"; return; }
   anchorBusy = true; $("anchorMsg").textContent = "消している…";
