@@ -127,6 +127,11 @@
   dialog input, dialog textarea, dialog select { width: 100%; font-size: 17px; padding: 9px; border: 1px solid #bbb; border-radius: 8px; }
   dialog .row { display: flex; gap: 8px; margin-top: 16px; }
   dialog .row button { flex: 1; }
+  dialog .titlerow { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  dialog .note { font-size: 13px; color: #555; margin-top: 8px; white-space: pre-line; word-break: break-all; }
+  dialog details { margin-top: 10px; border-top: 1px solid #e3e3e3; padding-top: 4px; }
+  dialog summary { font-size: 15px; font-weight: 600; padding: 8px 0; cursor: pointer; }
+  dialog summary span { font-size: 13px; font-weight: 400; color: #555; }
   #cand { font-size: 15px; background: #f2f6fd; border-radius: 8px; padding: 9px; word-break: break-all; }
   .danger { color: #b3261e; }
   /* 見出し（現在地の点の答え）か、選んだ点の住所（オレンジの点の答え）を押すと開く、Google の答えの一覧（確認用。画面だけ・保存しない）。地図の高さを変えないよう、上に重ねる。上の枠（見出し・検索欄・選んだ点の窓）の下から出す。高さは 45vh まで、かつ画面の下端を越えない（候補の一覧と窓が同時に出て上の枠が伸びたとき、はみ出して見えなくなるのを防ぐ。dvh が使えない端末は 45vh だけ） */
@@ -178,7 +183,7 @@
 <div id="bar">
   <div class="barRow">
     <button id="locate" class="primary">現在地</button>
-    <button id="syncBtn">同期</button>
+    <button id="syncBtn">設定</button>
     <button id="appleBtn">Apple↗</button>
     <button id="yahooBtn">Yahoo↗</button>
     <button id="zenBtn">ゼンリン↗</button>
@@ -186,51 +191,65 @@
 </div>
 
 <dialog id="syncDlg">
-  <div style="font-size:17px;font-weight:700">設定</div>
-  <label style="margin-top:8px">同期（GitHub）</label>
-  <div id="syncMsg" style="font-size:14px;color:#555;margin-top:8px;word-break:break-all">未設定</div>
-  <label>データ用リポ（所有者/名前）</label>
-  <input id="ghRepo" type="text" autocapitalize="off" autocorrect="off" autocomplete="off" placeholder="nevrs/address-app-data">
-  <label>トークン（この端末内だけに保存）</label>
-  <input id="ghToken" type="password" autocomplete="off" placeholder="保存済みなら空欄のまま">
-  <div class="row">
-    <button id="syncClear" class="danger">解除</button>
-    <button id="syncClose">閉じる</button>
-    <button id="syncSave" class="primary">保存して同期</button>
-  </div>
-  <label>ゼンリンスマート地図のURL（この端末内だけに保存。同期しない）</label>
-  <input id="zenUrl" type="text" autocapitalize="off" autocorrect="off" autocomplete="off" placeholder="https://app.zip-site.com/…">
-  <div class="row">
-    <button id="zenClear" class="danger">消す</button>
-    <button id="zenSave" class="primary">保存</button>
-  </div>
-  <div id="zenMsg" style="font-size:13px;color:#555;margin-top:8px"></div>
-  <label>自分の区（この区の中では区名を出さない。この端末内だけに保存）</label>
-  <input id="homeArea" type="text" autocapitalize="off" autocorrect="off" autocomplete="off" placeholder="○○区（空なら、どこでも区名を出す）">
-  <div id="homeMsg" style="font-size:13px;color:#555;margin-top:4px"></div>
-  <label>Google の 1 日の上限（Cloud で決めた数。地図の左上の数え方に使う。この端末内だけに保存）</label>
-  <input id="gLimit" type="number" inputmode="numeric" min="1" step="1" placeholder="300">
-  <div id="gLimitMsg" style="font-size:13px;color:#555;margin-top:4px"></div>
-  <label>Yahoo! の Client ID（保存すると、現在地の座標が 10 m 動くごとに自動で Yahoo に送られ、現在地の住所を引く。この端末内だけに保存。消すと Google に戻る）</label>
-  <input id="yahooId" type="text" autocapitalize="off" autocorrect="off" autocomplete="off" placeholder="保存済みなら空欄のまま">
-  <div class="row">
-    <button id="yahooClear" class="danger">消す（Google に戻す）</button>
-    <button id="yahooSave" class="primary">保存</button>
-  </div>
-  <div id="yahooMsg" style="font-size:13px;color:#555;margin-top:8px"></div>
-  <label>筆（土地の区画と地番）の枠と番号（非公開のデータ用リポの parcels/ から読む。トークンが要る。倍率 17 以上で出る。検索でも使う）</label>
-  <label style="display:flex;align-items:center;gap:8px;margin-top:6px;font-weight:400"><input type="checkbox" id="parcelOn" style="width:auto;margin:0"> 地図に出す・検索で使う</label>
-  <div id="parcelMsg" style="font-size:13px;color:#555;margin-top:6px;white-space:pre-line"></div>
-  <div class="row" style="margin-top:8px"><button id="alignBtn" type="button">位置合わせ（現地で目印を足す・直す）</button></div>
-  <div id="anchorList" style="font-size:13px;margin-top:6px"></div>
-  <div id="anchorMsg" style="font-size:13px;color:#555;margin-top:6px;white-space:pre-line"></div>
-  <label>手動バックアップ</label>
-  <div class="row" style="margin-top:0">
-    <button id="exportBtn">書き出し</button>
-    <button id="importBtn">読み込み</button>
-  </div>
-  <div id="bkMsg" style="font-size:13px;color:#555;margin-top:8px"></div>
-  <input type="file" id="importFile" accept="application/json" hidden>
+  <div class="titlerow"><div style="font-size:17px;font-weight:700">設定</div><button id="syncClose" type="button">閉じる</button></div>
+  <div class="row" style="margin-top:12px"><button id="alignBtn" type="button" class="primary">位置合わせ（図面の調整）</button></div>
+  <div id="parcelSum" class="note"></div>
+  <label style="display:flex;align-items:center;gap:8px;margin-top:8px;font-weight:400;font-size:15px;color:#222"><input type="checkbox" id="parcelOn" style="width:auto;margin:0"> 筆の枠と番号を地図に出す・検索で使う</label>
+  <details id="anchorSec" hidden>
+    <summary>登録した目印・角度・縮尺・不可視 <span id="anchorSum"></span></summary>
+    <div id="anchorList" style="font-size:13px;margin-top:6px"></div>
+    <div id="anchorMsg" style="font-size:13px;color:#555;margin-top:6px;white-space:pre-line"></div>
+  </details>
+  <details id="noteSec">
+    <summary>筆データの説明・出典</summary>
+    <div class="note">非公開のデータ用リポの parcels/ から読む（トークンが要る）。倍率 17 以上で出る。</div>
+    <div id="parcelMsg" class="note" style="margin-top:6px"></div>
+  </details>
+  <details id="syncSec">
+    <summary>同期・トークン（GitHub）</summary>
+    <div id="syncMsg" style="font-size:14px;color:#555;margin-top:4px;word-break:break-all">未設定</div>
+    <label>データ用リポ（所有者/名前）</label>
+    <input id="ghRepo" type="text" autocapitalize="off" autocorrect="off" autocomplete="off" placeholder="nevrs/address-app-data">
+    <label>トークン（この端末内だけに保存）</label>
+    <input id="ghToken" type="password" autocomplete="off" placeholder="保存済みなら空欄のまま">
+    <div class="row">
+      <button id="syncClear" class="danger">解除</button>
+      <button id="syncSave" class="primary">保存して同期</button>
+    </div>
+  </details>
+  <details id="extSec">
+    <summary>外部地図・住所の引き方</summary>
+    <div class="note" style="margin-top:2px">ここの値は、この端末内だけに保存する（同期しない）。</div>
+    <label>ゼンリンスマート地図の URL</label>
+    <input id="zenUrl" type="text" autocapitalize="off" autocorrect="off" autocomplete="off" placeholder="https://app.zip-site.com/…">
+    <div class="row">
+      <button id="zenClear" class="danger">消す</button>
+      <button id="zenSave" class="primary">保存</button>
+    </div>
+    <div id="zenMsg" style="font-size:13px;color:#555;margin-top:8px"></div>
+    <label>自分の区（この区の中では区名を出さない）</label>
+    <input id="homeArea" type="text" autocapitalize="off" autocorrect="off" autocomplete="off" placeholder="○○区（空なら、どこでも区名を出す）">
+    <div id="homeMsg" style="font-size:13px;color:#555;margin-top:4px"></div>
+    <label>Google の 1 日の上限（地図の左上の数え方に使う）</label>
+    <input id="gLimit" type="number" inputmode="numeric" min="1" step="1" placeholder="300">
+    <div id="gLimitMsg" style="font-size:13px;color:#555;margin-top:4px"></div>
+    <label>Yahoo! の Client ID（保存すると、現在地の座標が 10 m 動くごとに自動で Yahoo に送られ、現在地の住所を引く。この端末内だけに保存。消すと Google に戻る）</label>
+    <input id="yahooId" type="text" autocapitalize="off" autocorrect="off" autocomplete="off" placeholder="保存済みなら空欄のまま">
+    <div class="row">
+      <button id="yahooClear" class="danger">消す（Google に戻す）</button>
+      <button id="yahooSave" class="primary">保存</button>
+    </div>
+    <div id="yahooMsg" style="font-size:13px;color:#555;margin-top:8px"></div>
+  </details>
+  <details id="bkSec">
+    <summary>手動バックアップ</summary>
+    <div class="row" style="margin-top:4px">
+      <button id="exportBtn">書き出し</button>
+      <button id="importBtn">読み込み</button>
+    </div>
+    <div id="bkMsg" style="font-size:13px;color:#555;margin-top:8px"></div>
+    <input type="file" id="importFile" accept="application/json" hidden>
+  </details>
 </dialog>
 
 <dialog id="keyDlg">
@@ -1742,6 +1761,7 @@ $("zenBtn").onclick = () => {
   const u = localStorage.getItem("zenUrl");
   if (!u || !ZEN_RE.test(u)) {
     openSyncDlg();   // 開くと「保存済み」と書くので、そのあとで状況に合う文言に上書きする
+    const ext = $("extSec"); if (ext) ext.open = true;   // 折りたたんだ欄の中の知らせなので、開いて見せる
     $("zenMsg").textContent = u ? "保存した URL は使えない形。入れ直してほしい" : "最初にゼンリンの URL を保存してほしい";
     return;
   }
@@ -1894,7 +1914,7 @@ async function sync() {
     if (syncAgain) { syncAgain = false; sync(); }
   }
 }
-function openSyncDlg() {   // 設定の窓（同期・ゼンリンのURL・自分の区・Google の上限・Yahoo の Client ID・手動バックアップ）
+function openSyncDlg() {   // 設定の窓（上から: 位置合わせ・筆の欄・目印の一覧、折りたたみで 同期・外部地図と住所の引き方・手動バックアップ）
   $("ghRepo").value = localStorage.getItem("ghRepo") || "nevrs/address-app-data";
   $("ghToken").value = "";
   $("zenUrl").value = "";   // 保存済みの URL は画面に出さない
@@ -1905,6 +1925,7 @@ function openSyncDlg() {   // 設定の窓（同期・ゼンリンのURL・自�
   renderYahooDlg();
   renderParcelDlg();
   $("zenMsg").textContent = localStorage.getItem("zenUrl") ? "保存済み（変えるときだけ入れ直す）" : "未設定";
+  const sec = $("syncSec"); if (sec) sec.open = !ghCfg() || $("syncBtn").className === "err";   // トークンが無い・同期に失敗しているときだけ、同期の欄を開いて見せる
   if (!$("syncDlg").open) $("syncDlg").showModal();
 }
 $("syncBtn").onclick = openSyncDlg;
@@ -2629,13 +2650,16 @@ function renderParcelDlg() {   // 設定の窓の、筆の欄
   const cfg = ghCfg();
   on.disabled = !cfg;
   on.checked = parcelEnabled();
-  let t;
-  if (!cfg) t = "トークンを保存すると使える（データは、同期と同じ非公開のリポから読む）";
-  else if (!parcelEnabled()) t = "出さない設定（検索でも使わない）";
+  let t, sum;   // t: 折りたたんだ「説明・出典」の全文。sum: 窓の上に出す短い 1〜2 行
+  if (!cfg) { t = "トークンを保存すると使える（データは、同期と同じ非公開のリポから読む）"; sum = "筆データ: トークンを保存すると使える"; }
+  else if (!parcelEnabled()) { t = "出さない設定（検索でも使わない）"; sum = "筆データ: 出さない設定"; }
   else {
     const loadedE = [...parcelFiles.values()].filter(e => e.data), loaded = loadedE.length, anch = loadedE.reduce((n, e) => n + (e.data.anchored || 0), 0), shAll = loadedE.reduce((n, e) => n + (e.data.sheets || 0), 0), shAnch = loadedE.reduce((n, e) => n + (e.data.sheetsAnch || 0), 0), shFit = loadedE.reduce((n, e) => n + (e.data.fits ? e.data.fits.size : 0), 0), shHand = loadedE.reduce((n, e) => n + (e.data.placed ? e.data.placed.size : 0), 0);
     t = (parcelIdx ? "目録 " + parcelIdx.files.length + " 地区・位置合わせの目印 " + parcelIdx.anchors.length + " 件" + (parcelIdx.anchorsKnown ? "" : "（目録に目印の欄が無い。古い控えかもしれない）") + (parcelIdx.anchorsSrc === "anchors.json" ? "" : "（anchors.json を読めないので、目録に写した分）") + "・読み込み済み " + loaded + " 地区（目印を使えたのは " + anch + " 件）" + (shAll ? "・図面 " + shAll + " 枚のうち、目印のある図面 " + shAnch + " 枚（目印の無い図面は、元のデータの位置のまま。保存した角度・縮尺があれば、その分だけ回して拡大・縮小する）" + (shFit ? "。うち " + shFit + " 枚は、目印から自動で当てはめ（決定すると、置き方を保存した図面になる）" : "") + (shHand ? "。" + shHand + " 枚は、置き方（位置・角度・縮尺）を保存した図面（目印は、ガイド）" : "") : "") : "地図を倍率 " + PARCEL_MIN_ZOOM + " 以上に寄せると、そのあたりの地区を読み込む") + (parcelStatus ? "。読み込みの問題: " + parcelStatus : "");
+    sum = parcelIdx ? "筆データ: 読み込み済み " + loaded + " 地区" + (shAll ? "・図面 " + shAll + " 枚（置き方を保存 " + shHand + "・自動 " + shFit + "）" : "") + "・目印 " + parcelIdx.anchors.length + " 件" + (parcelIdx.anchorsKnown && parcelIdx.anchorsSrc === "anchors.json" ? "" : "（目印を anchors.json から読めていない）") : "筆データ: 地図を倍率 " + PARCEL_MIN_ZOOM + " 以上に寄せると読み込む";
+    if (parcelStatus) sum += "\n読み込みの問題: " + parcelStatus;
   }
+  const sumEl = $("parcelSum"); if (sumEl) sumEl.textContent = sum + (cfg && parcelEnabled() ? "\n位置は概略（数十〜数百 m ずれる）。くわしい注意は下の「筆データの説明・出典」" : "");
   msg.textContent = t + "\n位置は概略で、数十〜数百 m ずれることがある。番地の並び・枝番の確認用（家の位置の特定には使わない）。地番は土地の番号で、家屋の番号ではない" + (parcelIdx && parcelIdx.creditFull ? "\n" + parcelIdx.creditFull : "");
   renderAnchorList();
 }
@@ -3331,9 +3355,10 @@ async function alignDelete() {   // 選び中の「目印を消す」: 十字の
 }
 function anchorErr(e) { return e instanceof NetError ? "通信できない。つながってから、もう一度" : (e.message || String(e)); }
 function renderAnchorList() {   // 設定の窓: 登録済みの目印と、消すボタン
-  const box = $("anchorList");
+  const box = $("anchorList"), sec = $("anchorSec"), sumEl = $("anchorSum");
   if (!box) return;
   box.textContent = "";
+  if (sec) sec.hidden = true;
   if (!parcelEnabled() || !parcelIdx) return;
   const rot = parcelIdx.rotation, rows = [];   // 保存済みの角度（0 でないもの）
   if (rot && rot.all) rows.push({ text: "角度 全図面 " + degText(rot.all), all: true, sheet: "" });
@@ -3371,6 +3396,9 @@ function renderAnchorList() {   // 設定の窓: 登録済みの目印と、消�
     row.append(t, b);
     box.append(row);
   }
+  const nAnch = parcelIdx.anchors.length, nHid = (parcelIdx.hidden || []).length;
+  if (sec) sec.hidden = !(rows.length + nAnch + nHid);   // 何も無いときは、欄ごと出さない
+  if (sumEl) sumEl.textContent = "（目印 " + nAnch + (nHid ? "・不可視 " + nHid : "") + (rows.length ? "・角度と縮尺 " + rows.length : "") + "）";
 }
 async function rotationReset(all, sheet) {   // 設定の窓: 保存済みの角度を 0 に戻す（その図面の筆は、角度なしの位置に戻る。目印の位置は変わらない）
   if (anchorBusy) return;
