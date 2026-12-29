@@ -96,23 +96,23 @@
   #ghost[hidden] { display: none; }
   #alignbar { position: fixed; left: 8px; right: 8px; bottom: calc(var(--barH, 60px) + 8px); z-index: 12; display: flex; flex-direction: column; gap: 6px; padding: 6px; border: 2px solid #1a73e8; border-radius: 12px; background: rgba(255,255,255,.97); box-shadow: 0 2px 8px rgba(0,0,0,.35); }   /* 下: よく押すもの。字は無し（説明は出さない） */
   #alignbar[hidden] { display: none; }
-  #alignTop { position: fixed; top: 0; left: 0; right: 0; min-height: var(--topH, 130px); box-sizing: border-box; z-index: 13; display: flex; flex-direction: column; gap: 8px; padding: calc(env(safe-area-inset-top) + 8px) 10px 8px; background: #fff; border-bottom: 2px solid #1a73e8; }   /* 上: 見出しと検索欄の場所を使う（位置合わせの間は検索しない）。1〜2 行の字と、たまにしか押さないもの */
+  #alignTop { position: fixed; top: 0; left: 0; right: 0; box-sizing: border-box; z-index: 13; display: flex; flex-direction: column; gap: 6px; padding: calc(env(safe-area-inset-top) + 6px) 10px 6px; background: #fff; border-bottom: 2px solid #1a73e8; }   /* 上: 字の高さだけ（見出しと検索欄の場所は、位置合わせの間は使わない。下の body.aligning #top）。1〜2 行の字と、たまにしか押さないもの */
+  body.aligning #top { height: max(var(--alignTopH, 52px), 48px); min-height: 0; padding: 0; overflow: hidden; visibility: hidden; border-bottom: 0; }   /* 位置合わせの間、ふだんの見出し・検索欄は見せず、上の段（#alignTop）と同じ高さだけ残す。地図は、その分、広くなる */
   #alignTop .trow { display: flex; gap: 8px; align-items: center; }
-  #alignInfo { flex: 1; min-width: 0; font-size: 15px; line-height: 1.35; font-weight: 600; word-break: break-all; }
+  #alignInfo { flex: 1; min-width: 0; font-size: 13px; line-height: 1.3; font-weight: 600; word-break: break-all; }
   #alignbar .arow { display: flex; gap: 6px; align-items: center; }
   #alignbar .arow[hidden], #alignbar .trow[hidden], #alignbar button[hidden] { display: none; }
   #alignbar button { flex: 1; min-width: 0; min-height: 46px; padding: 0 6px; font-size: 16px; font-weight: 700; touch-action: manipulation; }
   #alignbar .nudge { gap: 4px; }
   #alignbar .nudge button { font-size: 20px; padding: 0 2px; }
-  #alignbar #alignGo, #alignbar #alignOk { flex: 2; }
+  #alignbar #alignOk { flex: 2; }
+  #alignbar #alignGo { flex: 1.2; }
   #alignbar #alignBack, #alignbar #alignGmap { font-size: 15px; padding: 0 2px; white-space: nowrap; }
   #alignbar #alignGmap { flex: 1.5; }
-  #alignbar #alignDel { flex: 1.3; font-size: 15px; padding: 0 2px; white-space: nowrap; }
-  #alignbar #alignHide { flex: 0.85; font-size: 15px; padding: 0 2px; white-space: nowrap; }
-  #alignbar #alignTwo { font-size: 15px; padding: 0 2px; white-space: nowrap; }
+  #alignbar #alignGo, #alignbar #alignDel, #alignbar #alignHide, #alignbar #alignNext, #alignbar #alignTwo { font-size: 15px; padding: 0 2px; white-space: nowrap; }   /* 選び中は 5 つが 1 行に並ぶ（字は短く。2 点選びの間は 2 つだけなので、長い字のまま） */
   #alignbar button.on { background: #e8f0fe; border-color: #1a73e8; }
-  #alignTop #alignCancel { flex: none; min-height: 40px; padding: 0 14px; font-size: 15px; }
-  #alignTop .set button { min-height: 38px; font-size: 14px; }
+  #alignTop #alignCancel { flex: none; min-height: 36px; padding: 0 12px; font-size: 14px; }
+  #alignTop .set button { min-height: 34px; font-size: 13px; }
   #alignbar button.primary { color: #fff; background: #1a73e8; border-color: #1a73e8; }
   #alignbar button:disabled { opacity: .45; }
   body.aligning #baseCtl .credit, body.aligning #baseCtl .zoomNote, body.aligning #baseCtl .parcelCredit { display: none; }   /* 位置合わせの間は、地図の上の説明の箱（出典・倍率・筆の注意）を出さない。ふだんの画面では出る */
@@ -175,8 +175,7 @@
 <div id="alignbar" hidden>
   <div id="alignTop"><div class="trow"><div id="alignInfo"></div><button id="alignCancel" type="button">やめる</button></div><div id="alignSet" class="trow set" hidden><button id="nudgeStep" type="button" title="動かす幅を替える">1 画素</button><button id="rotStep" type="button" title="回す角度を替える">1°</button><button id="scaleStep" type="button" title="拡大・縮小の幅を替える">1%</button><button id="rotScope" type="button" title="回転・縮尺を保存する範囲を替える">この図面</button></div></div>
   <div id="alignNudge" class="arow nudge" hidden><button id="nudgeL" type="button" title="枠を左へ">◀</button><button id="nudgeU" type="button" title="枠を上へ">▲</button><button id="nudgeD" type="button" title="枠を下へ">▼</button><button id="nudgeR" type="button" title="枠を右へ">▶</button><button id="rotL" type="button" title="枠を左まわりに回す">↺</button><button id="rotR" type="button" title="枠を右まわりに回す">↻</button><button id="scaleM" type="button" title="枠を縮小する">－</button><button id="scaleP" type="button" title="枠を拡大する">＋</button></div>
-  <div class="arow"><button id="alignDel" type="button" class="danger" hidden title="十字の下の筆の目印を消す">目印を消す</button><button id="alignHide" type="button" hidden title="十字の下の筆を、見えなくする（データは消さない）">不可視</button><button id="alignNext" type="button" title="目印のない図面へ行く">次の図面</button><button id="alignGo" type="button" class="primary" hidden>この筆を合わせる</button><button id="alignBack" type="button" hidden>選び直す</button><button id="alignGmap" type="button" hidden title="Google に、この番地の位置を聞いて、十字からの青い線で見せる">Gmapガイド</button><button id="alignOk" type="button" class="primary" hidden>決定</button></div>
-  <div id="alignTwoRow" class="arow" hidden><button id="alignTwo" type="button" title="同じ図面の目印を 2 つ選んで、その 2 つにぴったり合う角度と縮尺にする">2点で角度・縮尺を合わせる</button></div>
+  <div class="arow"><button id="alignDel" type="button" class="danger" hidden title="目印を消す（十字の下の筆の目印を消す）">目印消</button><button id="alignGo" type="button" class="primary" hidden title="この筆を合わせる（十字の下の筆に、枠を付ける）">筆印</button><button id="alignHide" type="button" hidden title="不可視（十字の下の筆を、見えなくする。データは消さない）">不可視</button><button id="alignNext" type="button" title="次の図面（目印のない図面へ行く）">次図面</button><button id="alignTwo" type="button" hidden title="2点で角度・縮尺を合わせる（同じ図面の目印を 2 つ選んで、その 2 つにぴったり合う角度と縮尺にする）">2点合</button><button id="alignBack" type="button" hidden>選び直す</button><button id="alignGmap" type="button" hidden title="Google に、この番地の位置を聞いて、十字からの青い線で見せる">Gmapガイド</button><button id="alignOk" type="button" class="primary" hidden>決定</button></div>
 </div>
 <div id="pickbar" hidden><span id="pickText"></span><button id="pickMove" type="button" title="動かす">移</button><button id="pickClose" type="button" title="選びを解く">✕</button><button id="pickOk" type="button" hidden>決定</button><button id="pickCancel" type="button" hidden>やめる</button></div>
 <div id="undo" hidden><span id="undoText"></span><button id="undoBtn" type="button">元に戻す</button></div>
@@ -3010,8 +3009,9 @@ function alignRender() {   // 画面の下の帯: 字は 1〜2 行だけ（ス�
   $("alignGmap").disabled = align.busy || !!align.gmAsking || !map;
   $("alignGmap").className = align.gmOn ? "on" : "";   // 出している間は、色を付ける
   $("alignGo").disabled = tw ? align.busy || !!alignTwoWhy(align.hit) : !align.hit || align.busy;
-  $("alignGo").textContent = tw ? "この目印を選ぶ" : "この筆を合わせる";
-  $("alignTwoRow").hidden = !pick; $("alignTwo").disabled = align.busy || !alignSets().length; $("alignTwo").className = tw ? "on" : ""; $("alignTwo").textContent = tw ? "2点選びをやめる" : "2点で角度・縮尺を合わせる";
+  $("alignGo").textContent = tw ? "この目印を選ぶ" : "筆印"; $("alignGo").title = tw ? "この目印を選ぶ" : "この筆を合わせる（十字の下の筆に、枠を付ける）";   // 5 つが 1 行に並ぶので、ふだんは短い字（2 点選びの間は、2 つだけ）
+  $("alignTwo").hidden = !pick; $("alignTwo").disabled = align.busy || !alignSets().length; $("alignTwo").className = tw ? "on" : ""; $("alignTwo").textContent = tw ? "2点選びをやめる" : "2点合"; $("alignTwo").title = tw ? "2 点選びをやめる" : "2点で角度・縮尺を合わせる（同じ図面の目印を 2 つ選んで、その 2 つにぴったり合う角度と縮尺にする）";
+  $("alignInfo").style.minHeight = pick ? "" : "3.9em";   // 合わせ中は字が増えやすい（元から・目印から・角度・縮尺）。3 行ぶんは先に取っておき、行が増減しても地図が揺れないように
   $("alignOk").disabled = align.busy; $("alignBack").disabled = align.busy; $("alignCancel").disabled = align.busy;
   const noRot = !pick && !align.fix.f.s;
   $("rotL").disabled = $("rotR").disabled = $("rotStep").disabled = $("rotScope").disabled = $("scaleM").disabled = $("scaleP").disabled = $("scaleStep").disabled = align.busy || noRot;
@@ -3034,7 +3034,10 @@ function alignTick() {   // 地図が動いた・読み込めた: 選び中な�
   alignRender();
 }
 function alignSoon() { if (alignRaf) return; alignRaf = requestAnimationFrame(() => { alignRaf = 0; alignTick(); }); }
-function setAligning(on) { const b = typeof document !== "undefined" && document.body; if (b && b.classList) b.classList.toggle("aligning", on); }   // 位置合わせの間だけ、地図の上の説明の箱を隠す（CSS）
+function setAligning(on) {   // 位置合わせの間だけ、地図の上の説明の箱を隠し、ふだんの見出しを畳む（CSS）。ズームのボタンは、下の帯に隠れない右の中央へ
+  const b = typeof document !== "undefined" && document.body; if (b && b.classList) b.classList.toggle("aligning", on);
+  if (typeof google !== "undefined" && map && map.setOptions && google.maps && google.maps.ControlPosition) map.setOptions({ zoomControlOptions: { position: on ? google.maps.ControlPosition.RIGHT_CENTER : google.maps.ControlPosition.RIGHT_BOTTOM } });
+}
 function alignEnter() {
   if (align || !map) return;
   if (moving) { showToast("場所を動かしている間は、位置合わせできない"); return; }
@@ -3470,6 +3473,7 @@ $("rotScope").onclick = () => { if (align) { align.ra = !align.ra; alignScaleCla
 
 // ---- 上の枠・下のバーの高さ ----
 // 帯（#pickbar）・トースト・「元に戻す」はバーの上に重ねて置く。バーの高さを --barH に入れ、CSS はそこから数える（固定の数だと、バーが低くなった分だけ浮き、2 段に折り返す幅の端末では重なる）。
+// 位置合わせの上の段（#alignTop）の高さは --alignTopH（CSS の body.aligning #top が使う）。
 // 答えの一覧（#candDbg）は上の枠（見出し・検索欄・選んだ点の窓）の下から重ねる。上の枠の高さを --topH に入れる（窓が開くと枠が伸びるため、固定の数だと検索欄や窓に重なる）。
 (function () {
   const root = document.documentElement;
@@ -3481,6 +3485,7 @@ $("rotScope").onclick = () => { if (align) { align.ra = !align.ra; alignScaleCla
   };
   watch("bar", "--barH");
   watch("top", "--topH");
+  watch("alignTop", "--alignTopH");   // 位置合わせの間、ふだんの見出し（#top）を、これと同じ高さに畳む
 })();
 
 // ---- boot ----
