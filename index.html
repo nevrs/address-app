@@ -111,7 +111,8 @@
   #alignbar #alignGo { flex: 1.2; }
   #alignbar #alignBack, #alignbar #alignGmap { font-size: 15px; padding: 0 2px; white-space: nowrap; }
   #alignbar #alignGmap { flex: 1.5; }
-  #alignbar #alignUndo, #alignbar #alignGo, #alignbar #alignDel, #alignbar #alignHide, #alignbar #alignNext, #alignbar #alignTwo, #alignbar #alignCut, #alignbar #alignCutNo, #alignbar #alignCutSwap, #alignbar #alignCutBack, #alignbar #alignCutOk { font-size: 15px; padding: 0 2px; white-space: nowrap; }   /* 選び中は 5 つが 1 行に並ぶ（字は短く。2 点選びの間は 2 つだけなので、長い字のまま） */
+  #alignbar #alignUndo, #alignbar #alignHideSheet, #alignbar #alignGo, #alignbar #alignDel, #alignbar #alignHide, #alignbar #alignNext, #alignbar #alignTwo, #alignbar #alignCut, #alignbar #alignCutNo, #alignbar #alignCutSwap, #alignbar #alignCutBack, #alignbar #alignCutOk { font-size: 15px; padding: 0 2px; white-space: nowrap; }   /* 選び中は 5 つが 1 行に並ぶ（字は短く。2 点選びの間は 2 つだけなので、長い字のまま） */
+  #alignbar #alignHideSheet { font-size: 14px; }   /* 区画選択では 4 つ並ぶ（5 字） */
   #alignbar #alignUndo { flex: 1.3; font-size: 13px; }   /* 6 つ並ぶので、少し広く・小さい字で（4 字） */
   #alignbar button.on { background: #e8f0fe; border-color: #1a73e8; }
   #alignTop #alignMode, #alignTop #alignCancel { flex: none; min-height: 36px; padding: 0 12px; font-size: 14px; }
@@ -179,7 +180,7 @@
 <div id="alignbar" hidden>
   <div id="alignTop"><div class="trow"><div id="alignInfo"></div><button id="alignMode" type="button" hidden title="選ぶ単位を替える（筆 1 つずつ ↔ 区画（図面 1 枚）ごと）">筆選択</button><button id="alignCancel" type="button">やめる</button></div><div id="alignSet" class="trow set" hidden><button id="nudgeStep" type="button" title="動かす幅を替える">1 画素</button><button id="rotStep" type="button" title="回す角度を替える">1°</button><button id="scaleStep" type="button" title="拡大・縮小の幅を替える">1%</button><button id="rotScope" type="button" title="回転・縮尺を保存する範囲を替える">この図面</button></div></div>
   <div id="alignNudge" class="arow nudge" hidden><button id="nudgeL" type="button" title="枠を左へ">◀</button><button id="nudgeU" type="button" title="枠を上へ">▲</button><button id="nudgeD" type="button" title="枠を下へ">▼</button><button id="nudgeR" type="button" title="枠を右へ">▶</button><button id="rotL" type="button" title="枠を左まわりに回す">↺</button><button id="rotR" type="button" title="枠を右まわりに回す">↻</button><button id="scaleM" type="button" title="枠を縮小する">－</button><button id="scaleP" type="button" title="枠を拡大する">＋</button></div>
-  <div class="arow"><button id="alignUndo" type="button" hidden title="一手戻る（直前の変更を取り消す）">一手戻る</button><button id="alignDel" type="button" class="danger" hidden title="目印を消す（十字の下の筆の目印を消す）">目印消</button><button id="alignHide" type="button" hidden title="不可視（十字の下の筆を、見えなくする。データは消さない）">不可視</button><button id="alignNext" type="button" title="次の図面（目印のない図面へ行く）">次図面</button><button id="alignTwo" type="button" hidden title="2点で角度・縮尺を合わせる（同じ図面の目印を 2 つ選んで、その 2 つにぴったり合う角度と縮尺にする）">2点合</button><button id="alignGo" type="button" class="primary" hidden title="この筆を合わせる（十字の下の筆に、枠を付ける）">筆印</button><button id="alignCutNo" type="button" hidden title="線をやめる（分けるのを、やめる）">線やめ</button><button id="alignCutBack" type="button" hidden title="点戻し（最後の点を取り消す）">点戻し</button><button id="alignCutSwap" type="button" hidden title="入れ替え（橙の側と、残る側を、入れ替える）">入替</button><button id="alignCut" type="button" class="primary" hidden title="線で分ける（十字の下の区画を、点を結んだ線で 2 つに分ける。点は 2 つ以上、足せば折れ線）">線で分ける</button><button id="alignCutOk" type="button" class="primary" hidden title="分ける（橙の筆を、新しい図面にする）">分ける</button><button id="alignBack" type="button" hidden>選び直す</button><button id="alignGmap" type="button" hidden title="Google に、この番地の位置を聞いて、十字からの青い線で見せる">Gmapガイド</button><button id="alignOk" type="button" class="primary" hidden>決定</button></div>
+  <div class="arow"><button id="alignUndo" type="button" hidden title="一手戻る（直前の変更を取り消す）">一手戻る</button><button id="alignDel" type="button" class="danger" hidden title="目印を消す（十字の下の筆の目印を消す）">目印消</button><button id="alignHide" type="button" hidden title="不可視（十字の下の筆を、見えなくする。データは消さない）">不可視</button><button id="alignNext" type="button" title="次の図面（目印のない図面へ行く）">次図面</button><button id="alignTwo" type="button" hidden title="2点で角度・縮尺を合わせる（同じ図面の目印を 2 つ選んで、その 2 つにぴったり合う角度と縮尺にする）">2点合</button><button id="alignGo" type="button" class="primary" hidden title="この筆を合わせる（十字の下の筆に、枠を付ける）">筆印</button><button id="alignHideSheet" type="button" hidden title="区画不可視（いま選んでいる区画の筆を、まとめて見えなくする。データは消さない）">区画不可視</button><button id="alignCutNo" type="button" hidden title="線をやめる（分けるのを、やめる）">線やめ</button><button id="alignCutBack" type="button" hidden title="点戻し（最後の点を取り消す）">点戻し</button><button id="alignCutSwap" type="button" hidden title="入れ替え（橙の側と、残る側を、入れ替える）">入替</button><button id="alignCut" type="button" class="primary" hidden title="線で分ける（十字の下の区画を、点を結んだ線で 2 つに分ける。点は 2 つ以上、足せば折れ線）">線で分ける</button><button id="alignCutOk" type="button" class="primary" hidden title="分ける（橙の筆を、新しい図面にする）">分ける</button><button id="alignBack" type="button" hidden>選び直す</button><button id="alignGmap" type="button" hidden title="Google に、この番地の位置を聞いて、十字からの青い線で見せる">Gmapガイド</button><button id="alignOk" type="button" class="primary" hidden>決定</button></div>
 </div>
 <div id="pickbar" hidden><span id="pickText"></span><button id="pickMove" type="button" title="動かす">移</button><button id="pickClose" type="button" title="選びを解く">✕</button><button id="pickOk" type="button" hidden>決定</button><button id="pickCancel" type="button" hidden>やめる</button></div>
 <div id="undo" hidden><span id="undoText"></span><button id="undoBtn" type="button">元に戻す</button></div>
@@ -2174,7 +2175,7 @@ function parseParcelIndex(text) {   // 目録: { files: [{ file, count, bbox, ar
   }
   if (!files.length) return null;
   const anchors = parseAnchorList(j.anchors);   // 目印（目録に写したもの。anchors.json が読めたら、そちらを使う: parcelIndex）
-  return { files, anchors, rotation: parseRotation(null), scale: parseScale(null), placement: parsePlacement(null), hidden: parseHidden(null), split: parseSplit(null), anchorsKnown: Array.isArray(j.anchors), anchorsSrc: "index.json", credit: typeof j.credit === "string" ? j.credit : "", creditFull: typeof j.credit_full === "string" ? j.credit_full : "" };
+  return { files, anchors, rotation: parseRotation(null), scale: parseScale(null), placement: parsePlacement(null), hidden: parseHidden(null), hiddenSheets: parseHidden(null), split: parseSplit(null), anchorsKnown: Array.isArray(j.anchors), anchorsSrc: "index.json", credit: typeof j.credit === "string" ? j.credit : "", creditFull: typeof j.credit_full === "string" ? j.credit_full : "" };
 }
 let parcelGen = 0;   // parcelReset のたびに増える。読み込み中だった古い呼び出しが、あとから結果を書き込まないように
 async function parcelIndex() {
@@ -2189,7 +2190,7 @@ async function parcelIndex() {
       const idx = parseParcelIndex(it);
       if (!idx) throw new Error("筆の目録を読めない");
       const adoc = at ? anchorsDocParse(at) : null;
-      if (adoc) { idx.anchors = parseAnchorList(adoc.anchors); idx.rotation = parseRotation(adoc.rotation); idx.scale = parseScale(adoc.scale); idx.placement = parsePlacement(adoc.placement); idx.hidden = parseHidden(adoc.hidden); idx.split = parseSplit(adoc.split); idx.anchorsKnown = true; idx.anchorsSrc = "anchors.json"; }   // 角度・縮尺も anchors.json にある（目録の写しには無い。anchors.json が読めないときは、角度・縮尺なし）
+      if (adoc) { idx.anchors = parseAnchorList(adoc.anchors); idx.rotation = parseRotation(adoc.rotation); idx.scale = parseScale(adoc.scale); idx.placement = parsePlacement(adoc.placement); idx.hidden = parseHidden(adoc.hidden); idx.hiddenSheets = parseHidden(adoc.hiddenSheets); idx.split = parseSplit(adoc.split); idx.anchorsKnown = true; idx.anchorsSrc = "anchors.json"; }   // 角度・縮尺も anchors.json にある（目録の写しには無い。anchors.json が読めないときは、角度・縮尺なし）
       if (gen === parcelGen) parcelIdx = idx;
       return idx;
     })().catch(e => { if (gen === parcelGen) { parcelIdxFail = Date.now(); parcelIdxErr = e.message || String(e); parcelStatus = parcelIdxErr; parcelIdxP = null; } throw e; });
@@ -2233,7 +2234,7 @@ function sheetShiftAt(list, la, lo) {   // 同じ図面の目印（{ la, lo, dlo
   }
   return [dlo / sw, dla / sw];
 }
-function buildParcels(gj, anchors, rot, scl, pl, hid, sp) {   // GeoJSON → { feats, grid, bbox, prefix, anchored, sheets, sheetsAnch, sheetAnch, fits, placed, matched, rot, scl }。枠は経緯度の並び（Float64Array）で持つ。形の違う筆は捨てる。anchors があれば、筆を動かす（形は変えない）: 図面番号のある筆は、同じ図面の目印だけで（目印のある図面は、図面ぜんたいが動く。目印の無い図面は動かない）。目印が 2 つ以上で離れている図面は、目印の全部から、図面を 1 つの塊として当てはめる（sheetFit。角度・縮尺の設定は、その図面では使わない）。ただし、置き方を保存した図面（pl: 図面 → その図面の中心の置き場所）は、保存した角度・縮尺のあと、図面の中心を、保存した場所へ動かす（目印は、ガイドで、動かさない）。それ以外の図面は、図面ごとの角度・縮尺のあと、目印ごとの移動。図面番号の無い筆は、従来どおり目印からの距離で
+function buildParcels(gj, anchors, rot, scl, pl, hid, sp, hs) {   // GeoJSON → { feats, grid, bbox, prefix, anchored, sheets, sheetsAnch, sheetAnch, fits, placed, matched, rot, scl }。枠は経緯度の並び（Float64Array）で持つ。形の違う筆は捨てる。anchors があれば、筆を動かす（形は変えない）: 図面番号のある筆は、同じ図面の目印だけで（目印のある図面は、図面ぜんたいが動く。目印の無い図面は動かない）。目印が 2 つ以上で離れている図面は、目印の全部から、図面を 1 つの塊として当てはめる（sheetFit。角度・縮尺の設定は、その図面では使わない）。ただし、置き方を保存した図面（pl: 図面 → その図面の中心の置き場所）は、保存した角度・縮尺のあと、図面の中心を、保存した場所へ動かす（目印は、ガイドで、動かさない）。それ以外の図面は、図面ごとの角度・縮尺のあと、目印ごとの移動。図面番号の無い筆は、従来どおり目印からの距離で
   if (!gj || !Array.isArray(gj.features)) throw new Error("筆のデータの形が違う");
   const free = !!(gj.metadata && gj.metadata.apply_global_base === false);   // このファイルの図面には、全図面の角度・縮尺（保存した土台）を掛けない。土台は、概略の図のために保存したもの。位置をきちんと置いてある図には、図面ごとの値だけ掛ける
   const feats = [], grid = new Map();
@@ -2254,11 +2255,12 @@ function buildParcels(gj, anchors, rot, scl, pl, hid, sp) {   // GeoJSON → { f
     if (!rings.length && g.type === "Point" && Number.isFinite(g.coordinates[0]) && Number.isFinite(g.coordinates[1])) { w = e = g.coordinates[0]; s = n = g.coordinates[1]; }   // 小さすぎて潰れた筆は、代表点だけ
     if (!(w <= e && s <= n)) continue;
     const lo = Number.isFinite(p.label_lon) ? p.label_lon : (w + e) / 2, la = Number.isFinite(p.label_lat) ? p.label_lat : (s + n) / 2;
+    const sid = (sp && sp.get(p.chiban + "|" + (typeof p.area_name === "string" ? p.area_name : ""))) || (typeof p.sheet === "string" ? p.sheet : "");   // 図面番号（sp: 線で分けた記録があれば、そちらが先）
     feats.push({
       c: p.chiban, h: Number.isInteger(p.honban) ? p.honban : null, e: Number.isInteger(p.edaban) ? p.edaban : null,
       a: typeof p.area_name === "string" ? p.area_name : "", n: p.is_numeric_chiban !== false,
-      x: !!(hid && hid.has(p.chiban + "|" + (typeof p.area_name === "string" ? p.area_name : ""))),   // 不可視の筆: 目印・当てはめには残す（図面の位置が変わらないように）が、描かない・探さない・選ばない（格子に入れない）
-      s: (sp && sp.get(p.chiban + "|" + (typeof p.area_name === "string" ? p.area_name : ""))) || (typeof p.sheet === "string" ? p.sheet : ""),   // 図面番号（元の図の 1 枚。無いデータは ""。同じ図面の筆は、同じだけずれているので、目印は図面ごとに効かせる）。sp: 線で分けた記録（番号|区域 → 新しい図面番号）があれば、そちらが先
+      x: !!(hid && hid.has(p.chiban + "|" + (typeof p.area_name === "string" ? p.area_name : ""))) || !!(hs && sid && hs.has(sid)),   // 不可視の筆（hs: 区画ごとに不可視にした図面番号の集まり。その図面の筆は、すべて）: 目印・当てはめには残す（図面の位置が変わらないように）が、描かない・探さない・選ばない（格子に入れない）
+      s: sid,   // 図面番号（元の図の 1 枚。無いデータは ""。同じ図面の筆は、同じだけずれているので、目印は図面ごとに効かせる）。sp: 線で分けた記録（番号|区域 → 新しい図面番号）があれば、そちらが先
       lo, la, rlo: lo, rla: la,   // rlo / rla: データそのままの代表点（目印で動かす前。目印の登録で、元の位置からのずれを測るのに使う）
       rings, b: [w, s, e, n]
     });
@@ -2340,7 +2342,7 @@ async function parcelData(file) {   // 1 地区のデータ（読み込み済み
       const cfg = ghCfg();
       if (!cfg) throw new Error("トークンが未設定");
       const idx = await parcelIndex();   // 目印は anchors.json（読めないときだけ、目録の写し）にある。目録が読めないときは、位置の合っていないデータを黙って使わず、失敗にする（引き直しは 1 分後）
-      const d = buildParcels(JSON.parse(await parcelText(cfg, file)), idx.anchors.filter(a => a.file === file), idx.rotation, idx.scale, idx.placement, hiddenOf(idx.hidden, file), splitOf(idx.split, file));
+      const d = buildParcels(JSON.parse(await parcelText(cfg, file)), idx.anchors.filter(a => a.file === file), idx.rotation, idx.scale, idx.placement, hiddenOf(idx.hidden, file), splitOf(idx.split, file), new Set(idx.hiddenSheets || []));
       e.data = d;
       return d;
     })().catch(err => { e.failAt = Date.now(); e.err = err.message || String(err); if (parcelFiles.get(file) === e) parcelStatus = e.err; e.p = null; throw err; });
@@ -2935,6 +2937,15 @@ function anchorsDocHide(doc, k) {   // 筆を不可視にする（hidden に鍵�
   const cur = Array.isArray(doc.hidden) ? doc.hidden.filter(x => typeof x === "string" && x) : [];
   return { ...doc, hidden: cur.includes(k) ? cur : [...cur, k] };
 }
+function anchorsDocHideSheet(doc, id) {   // 区画（図面）ごと不可視にする（hiddenSheets に図面番号を足す。ほかの欄は残す。元の文書は変えない）
+  const cur = Array.isArray(doc.hiddenSheets) ? doc.hiddenSheets.filter(x => typeof x === "string" && x) : [];
+  return { ...doc, hiddenSheets: cur.includes(id) ? cur : [...cur, id] };
+}
+function anchorsDocUnhideSheet(doc, id) {   // 区画の不可視を戻す。空になったら、欄ごと外す
+  const out = { ...doc };
+  if (Array.isArray(doc.hiddenSheets)) { out.hiddenSheets = doc.hiddenSheets.filter(x => x !== id); if (!out.hiddenSheets.length) delete out.hiddenSheets; }
+  return out;
+}
 function anchorsDocUnhide(doc, k) {   // 不可視を戻す。空になったら、欄ごと外す
   const out = { ...doc };
   if (Array.isArray(doc.hidden)) { out.hidden = doc.hidden.filter(x => x !== k); if (!out.hidden.length) delete out.hidden; }
@@ -3047,13 +3058,14 @@ function unsplitDoc(doc, d, id) {   // 分けた図面 id を、元の図面（f
   const next = {};
   for (const [k, v] of sp) if (k !== id) next[k] = k === from ? { ...v, parcels: [...v.parcels, ...e.parcels.filter(x => !v.parcels.includes(x))] } : v;   // from がさらに前に分けた図面なら、戻る筆は、その図面の筆に足す。そうでなければ、筆は、データの図面番号へ戻る
   if (Object.keys(next).length) out.split = next; else delete out.split;
+  if (Array.isArray(out.hiddenSheets)) { const l = out.hiddenSheets.filter(x => x !== id); if (l.length) out.hiddenSheets = l; else delete out.hiddenSheets; }   // 戻した新しい図面は、もう無いので、区画の不可視の記録も外す
   return { doc: out };
 }
-function anchorsSig(file, anchors, rot, scl, pl, sp, hid) {   // このファイルの図面の見え方を決める欄（目印・角度・縮尺・置き方・分けた記録・不可視）を、比べるための 1 つの文字にする（どれも、読み込んだあとの形で渡す）
-  return JSON.stringify([anchors.filter(a => a.file === file).map(a => [a.chiban, a.area || "", a.lat, a.lng]), rot.all, [...rot.sheets], scl.all, [...scl.sheets], [...pl], [...sp], hid]);
+function anchorsSig(file, anchors, rot, scl, pl, sp, hid, hs) {   // このファイルの図面の見え方を決める欄（目印・角度・縮尺・置き方・分けた記録・不可視）を、比べるための 1 つの文字にする（どれも、読み込んだあとの形で渡す）
+  return JSON.stringify([anchors.filter(a => a.file === file).map(a => [a.chiban, a.area || "", a.lat, a.lng]), rot.all, [...rot.sheets], scl.all, [...scl.sheets], [...pl], [...sp], hid, hs || []]);
 }
-function docSig(doc, file) { return anchorsSig(file, parseAnchorList(doc.anchors), parseRotation(doc.rotation), parseScale(doc.scale), parsePlacement(doc.placement), parseSplit(doc.split), parseHidden(doc.hidden)); }
-function idxSig(idx, file) { return anchorsSig(file, idx.anchors, idx.rotation, idx.scale, idx.placement, idx.split, idx.hidden); }
+function docSig(doc, file) { return anchorsSig(file, parseAnchorList(doc.anchors), parseRotation(doc.rotation), parseScale(doc.scale), parsePlacement(doc.placement), parseSplit(doc.split), parseHidden(doc.hidden), parseHidden(doc.hiddenSheets)); }
+function idxSig(idx, file) { return anchorsSig(file, idx.anchors, idx.rotation, idx.scale, idx.placement, idx.split, idx.hidden, idx.hiddenSheets); }
 const UNDO_MAX = 20, UNDO_CHARS = 700000;   // 「一手戻る」の記録: 20 件まで・合計 70 万字まで（古いほうから捨てる）
 const undoInfo = { repo: "", n: 0, label: "", t: 0 };   // いま見ているリポの、記録の数と、いちばん新しい記録の名前・時刻（画面を描くたびに、保存した文字を読み直さないため）
 function undoKey(repo) { return "anchorsUndo:" + repo; }
@@ -3098,7 +3110,7 @@ async function anchorsWrite(cfg, mutate, label) {   // anchors.json を読み直
   throw new Error("書き込みが競合し続けた。もう一度試してほしい");
 }
 function parcelAnchorsChanged(doc) {   // 書いた目印を、すぐ地図に反映する: 読み込み済みの地区を捨てて、新しい目印で作り直させる
-  if (parcelIdx) { parcelIdx = { ...parcelIdx, anchors: parseAnchorList(doc.anchors), rotation: parseRotation(doc.rotation), scale: parseScale(doc.scale), placement: parsePlacement(doc.placement), hidden: parseHidden(doc.hidden), split: parseSplit(doc.split), anchorsKnown: true, anchorsSrc: "anchors.json" }; parcelFiles.clear(); parcelSeq++; }
+  if (parcelIdx) { parcelIdx = { ...parcelIdx, anchors: parseAnchorList(doc.anchors), rotation: parseRotation(doc.rotation), scale: parseScale(doc.scale), placement: parsePlacement(doc.placement), hidden: parseHidden(doc.hidden), hiddenSheets: parseHidden(doc.hiddenSheets), split: parseSplit(doc.split), anchorsKnown: true, anchorsSrc: "anchors.json" }; parcelFiles.clear(); parcelSeq++; }
   else parcelReset();
 }
 function localDate(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }   // 端末の日付（toISOString は UTC で、日本の 9 時前は前の日になる）
@@ -3219,6 +3231,7 @@ function alignRender() {   // 画面の下の帯: 字は 1〜2 行だけ（ス�
   $("alignUndo").hidden = !canUndo; $("alignUndo").disabled = align.busy || anchorBusy; $("alignUndo").title = canUndo ? "一手戻る: 「" + undoInfo.label + "」（" + undoAgo(undoInfo.t) + "）を取り消す" : "一手戻る";
   $("alignCut").hidden = !sm; $("alignCut").textContent = !cut ? "線で分ける" : (cut.pts.length + 1) + "点目"; $("alignCut").className = cut && cut.step === 3 ? "" : "primary";   // 線が決まって（2 点以上）からは、［分ける］が主ボタン
   $("alignCut").disabled = align.busy || anchorBusy || (!cut && !align.sh);
+  $("alignHideSheet").hidden = !sm || !!cut; $("alignHideSheet").disabled = align.busy || anchorBusy || !align.sh;   // 区画選択で、線を引いていないとき。選んでいる区画があるときだけ押せる
   $("alignCutNo").hidden = !sm || !cut; $("alignCutNo").disabled = align.busy;
   $("alignCutBack").hidden = !sm || !cut || cut.step !== 3; $("alignCutBack").disabled = align.busy;
   $("alignCutSwap").hidden = !sm || !cut || cut.step !== 3; $("alignCutSwap").disabled = align.busy || !!(cut && cut.plan && cut.plan.err);
@@ -3730,6 +3743,44 @@ async function alignHide() {   // 選び中の［不可視］: 十字の下の�
     if (align === me) { me.busy = false; me.err = "不可視にできなかった: " + anchorErr(e); alignRender(); }
   } finally { anchorBusy = false; renderParcelDlg(); }
 }
+function alignSheetCount(id) { let n = 0; for (const st of alignSets()) for (const f of st.d.feats) if (f.s === id && !f.x) n++; return n; }   // 読み込み済みの地区にある、その図面の（見えている）筆の数
+async function alignHideSheet() {   // 区画選択の［区画不可視］: いま選んでいる区画（図面 1 枚）の筆を、まとめて見えなくする（anchors.json の hiddenSheets に図面番号を足す。データは消さない。ほかの地区にある同じ図面の筆も）。設定の窓の「戻す」か［一手戻る］で戻る
+  const me = align, sh = me && me.sh;
+  if (!me || me.phase !== "pick" || me.mode !== "sheet" || me.cut || me.busy || anchorBusy || !map || !sh) return;
+  const id = sh.s, n = alignSheetCount(id);
+  if (!confirm("区画 " + id + "（" + n + " 筆）を、まとめて不可視にする？（地図に描かず、検索せず、十字でも選べなくなる。データは消さない。設定の窓の「不可視の区画」から戻せる）")) return;
+  me.busy = true; anchorBusy = true; me.err = ""; alignRender();
+  try {
+    const cfg = ghCfg();
+    if (!cfg) throw new Error("トークンが未設定");
+    if (cfg.r !== alignRepo) throw new Error("リポが変わった。やめて、やり直してほしい");
+    const next = await anchorsWrite(cfg, doc => anchorsDocHideSheet(doc, id), "区画を不可視にした（" + id + "）");
+    parcelAnchorsChanged(next);
+    if (align === me) {   // 区画選択のまま。十字の下の区画は、地区が読み直されたあと（parcelRefresh → alignTick）に探し直す
+      align = { phase: "pick", mode: "sheet", hit: null, ht: null, step: me.step, rs: me.rs, ra: me.ra, ss: me.ss, busy: false, err: "" };
+      alignDrawHit();
+      alignRender();
+      if (parcelOverlay) parcelOverlay.draw();
+    }
+    showToast("区画 " + id + " を不可視にした（" + n + " 筆。設定の窓・一手戻るで戻せる）");
+    parcelRefresh();
+  } catch (e) {
+    if (align === me) { me.busy = false; me.err = "不可視にできなかった: " + anchorErr(e); alignDrawHit(); }
+  } finally { anchorBusy = false; if (align) alignRender(); renderParcelDlg(); }
+}
+async function anchorUnhideSheet(id) {   // 設定の窓: 不可視にした区画を戻す
+  if (anchorBusy) return;
+  const cfg = ghCfg();
+  if (!cfg) { $("anchorMsg").textContent = "トークンが未設定"; return; }
+  anchorBusy = true; $("anchorMsg").textContent = "戻している…";
+  try {
+    const next = await anchorsWrite(cfg, doc => anchorsDocUnhideSheet(doc, id), "不可視の区画を戻した（" + id + "）");
+    parcelAnchorsChanged(next);
+    $("anchorMsg").textContent = "戻した: 区画 " + id;
+    parcelRefresh();
+  } catch (e) { $("anchorMsg").textContent = "戻せなかった: " + anchorErr(e); }
+  finally { anchorBusy = false; renderParcelDlg(); }
+}
 async function anchorUnhide(k) {   // 設定の窓: 不可視の筆を戻す
   if (anchorBusy) return;
   const cfg = ghCfg();
@@ -3809,6 +3860,16 @@ function renderAnchorList() {   // 設定の窓: 登録済みの目印と、消�
     row.append(t, b);
     box.append(row);
   }
+  for (const id of parcelIdx.hiddenSheets || []) {
+    const row = document.createElement("div"), t = document.createElement("span"), b = document.createElement("button");
+    row.style.cssText = "display:flex;align-items:center;gap:8px;margin-top:4px";
+    t.style.cssText = "flex:1;min-width:0;word-break:break-all";
+    t.textContent = "不可視の区画 " + id;
+    b.type = "button"; b.textContent = "戻す"; b.className = "danger"; b.style.cssText = "padding:4px 10px;font-size:13px";
+    b.onclick = () => anchorUnhideSheet(id);
+    row.append(t, b);
+    box.append(row);
+  }
   const splits = parcelIdx.split ? [...parcelIdx.split] : [];
   for (const [id, v] of splits) {
     const row = document.createElement("div"), t = document.createElement("span"), b = document.createElement("button");
@@ -3820,9 +3881,9 @@ function renderAnchorList() {   // 設定の窓: 登録済みの目印と、消�
     row.append(t, b);
     box.append(row);
   }
-  const nAnch = parcelIdx.anchors.length, nHid = (parcelIdx.hidden || []).length, nSp = splits.length;
-  if (sec) sec.hidden = !(rows.length + nAnch + nHid + nSp);   // 何も無いときは、欄ごと出さない
-  if (sumEl) sumEl.textContent = "（目印 " + nAnch + (nHid ? "・不可視 " + nHid : "") + (nSp ? "・分けた図面 " + nSp : "") + (rows.length ? "・角度と縮尺 " + rows.length : "") + "）";
+  const nAnch = parcelIdx.anchors.length, nHid = (parcelIdx.hidden || []).length, nHS = (parcelIdx.hiddenSheets || []).length, nSp = splits.length;
+  if (sec) sec.hidden = !(rows.length + nAnch + nHid + nHS + nSp);   // 何も無いときは、欄ごと出さない
+  if (sumEl) sumEl.textContent = "（目印 " + nAnch + (nHid ? "・不可視 " + nHid : "") + (nHS ? "・不可視の区画 " + nHS : "") + (nSp ? "・分けた図面 " + nSp : "") + (rows.length ? "・角度と縮尺 " + rows.length : "") + "）";
 }
 async function rotationReset(all, sheet) {   // 設定の窓: 保存済みの角度を 0 に戻す（その図面の筆は、角度なしの位置に戻る。目印の位置は変わらない）
   if (anchorBusy) return;
@@ -3875,6 +3936,7 @@ $("alignTwo").onclick = alignTwoToggle;
 $("alignMode").onclick = alignModeToggle;
 $("alignUndo").onclick = anchorsUndo;
 $("alignCut").onclick = alignCutPress;
+$("alignHideSheet").onclick = alignHideSheet;
 $("alignCutNo").onclick = alignCutCancel;
 $("alignCutSwap").onclick = alignCutFlip;
 $("alignCutBack").onclick = alignCutBack;
