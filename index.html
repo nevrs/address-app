@@ -629,6 +629,8 @@ renderYahooCredit();
 // ---- end yahoo ----
 
 // ---- current location ----
+let hereParcel = false;   // 見出しの住所が、筆データの答えか（そうなら、見出しの下の字に「筆データ・概略」と書く）
+function hereSub() { return "想定現在地住所" + (hereParcel ? "（筆データ・概略）" : "") + " ・ GPS精度 ±" + Math.round(me.acc) + "m"; }
 function onPos(p) {
   me = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy };
   if (map) {
@@ -642,17 +644,18 @@ function onPos(p) {
       meMarker.setPosition(me); meCircle.setCenter(me); meCircle.setRadius(me.acc);
     }
   }
-  $("sub").textContent = "想定現在地住所 ・ GPS精度 ±" + Math.round(me.acc) + "m";   // 見出しは、現在地（GPS）の点で引いた「想定」の住所。何の住所かを書く
+  $("sub").textContent = hereSub();   // 見出しは、現在地（GPS）の点で引いた「想定」の住所。何の住所かを書く
   renderHere();   // 歩いたぶん、現在地からの距離と点線を更新する
   const now = Date.now();
   const moved = !lastGeocodePos || dist(me, lastGeocodePos) > 10;
-  if ((geocoder || yahooOn()) && moved && now - lastGeocodeAt > 5000) {
+  if ((geocoder || yahooOn() || parcelOn()) && moved && now - lastGeocodeAt > 5000) {
     lastGeocodeAt = now; lastGeocodePos = { ...me };
     const accAsked = me.acc;   // 「付近」かどうかは、問い合わせた時点の精度で決める（返事が来るまでに変わりうる）
     const askedPos = { lat: me.lat, lng: me.lng };   // どこで引いた住所かを覚える（コピーするとき、いまの場所と離れていないか見る）
-    reverseHere(me.lat, me.lng).then(r => {
+    reverseAny(me.lat, me.lng, true).then(r => {
       if (r.address) {
         curAddr = r.address; curAddrPos = askedPos;
+        hereParcel = r.src === "parcel"; $("sub").textContent = hereSub();
         lastCands = r.cands || []; renderCands();
         const text = shortAddress(r.address, r.comps);
         setAddr(text, accAsked > 25);
@@ -681,7 +684,7 @@ function renderCands() {
   el.textContent = "";
   const list = candsSrc === "sel" ? (sel.cands || []) : lastCands;
   const who = candsSrc === "sel" ? "選んだ点（オレンジ）" : "現在地（GPS）の点";
-  const by = list.some(c => c.types === "yahoo") ? "Yahoo" : "Google";   // 見出し（現在地の点）の答えは、Yahoo のことがある
+  const by = list.some(c => c.types === "yahoo") ? "Yahoo" : list.some(c => c.types === "parcel") ? "筆データ" : "Google";   // 見出し（現在地の点）の答えは、Yahoo のことがある
   const h = document.createElement("div");
   h.className = "meta";
   h.textContent = list.length ? who + "で " + by + " が返した答え " + list.length + " 件（緑 = 住所に選んだ答え / 距離は問い合わせた点から / タップで閉じる）"
@@ -913,7 +916,7 @@ async function openPin(pin) {
   $("cand").textContent = "住所候補を取得中";
   $("pinDlg").showModal();
   const target = editing;
-  const a = await reverseGeocode(pin.lat, pin.lng);
+  const a = (await reverseAny(pin.lat, pin.lng)).address;
   if (editing !== target) return;
   $("cand").textContent = a ? "候補: " + a : "候補なし";   // 画面に出すだけ。保存しない
 }
@@ -931,7 +934,7 @@ async function openNewPin(lat, lng, known, far, holdNote) {   // known: 選択�
   $("pinDlg").showModal();
   if (known) return;
   const target = editing;
-  const r = await reverseGeocodeFull(lat, lng);
+  const r = await reverseAny(lat, lng);
   if (editing !== target) return;
   const a = r.address, farLate = isFarAnswer({ lat, lng }, r.loc);
   $("cand").textContent = a ? "候補: " + a + (farLate ? FAR_NOTE : holdNote || "") : "候補なし";   // 画面に出すだけ。保存しない
@@ -989,11 +992,12 @@ function renderSelAns() {
   selAnsLine = new google.maps.Polyline({ map, path: [{ lat: sel.lat, lng: sel.lng }, sel.ans.loc], clickable: false, strokeColor: "#e8710a", strokeOpacity: 0, zIndex: 998,
     icons: [{ icon: { path: "M 0,-1 0,1", strokeOpacity: 0.9, scale: 2 }, offset: "0", repeat: "8px" }] });
 }
-const LOC_TYPE_JA = { ROOFTOP: "建物の位置", RANGE_INTERPOLATED: "道路からの推定", GEOMETRIC_CENTER: "中心の位置", APPROXIMATE: "おおよそ" };
+const LOC_TYPE_JA = { ROOFTOP: "建物の位置", RANGE_INTERPOLATED: "道路からの推定", GEOMETRIC_CENTER: "中心の位置", APPROXIMATE: "おおよそ", PARCEL: "筆データ・概略" };
 function renderSelTag() {   // 窓の住所が、何の答えか。近くに訂正済みがあるときは、ボタンが「訂正を編集」になり、メモの住所は保存済みの訂正のほうなので、そう書く
   const search = !!sel && sel.src === "search";
-  let t = search ? (sel.approx ? "検索で見つけた住所（位置はおおよそ）" : "検索で見つけた住所（オレンジの点はその位置）") : "メモの住所（オレンジの点で Google に聞いた答え）";
-  if (sel && sel.near) t = (search ? "検索で見つけた住所" : "Google の答え") + "（メモは近くの訂正済みを編集）";
+  const byParcel = !!sel && !search && !!sel.ans && sel.ans.lt === "PARCEL";   // この点を含む筆の番地（筆データの答え。Google には聞いていない）
+  let t = search ? (sel.approx ? "検索で見つけた住所（位置はおおよそ）" : "検索で見つけた住所（オレンジの点はその位置）") : byParcel ? "メモの住所（オレンジの点の下の筆データの番地）" : "メモの住所（オレンジの点で Google に聞いた答え）";
+  if (sel && sel.near) t = (search ? "検索で見つけた住所" : byParcel ? "筆データの番地" : "Google の答え") + "（メモは近くの訂正済みを編集）";
   $("selTag").textContent = t;
 }
 function selAnswerFar() { return !!sel && sel.src !== "search" && !!sel.ans && isFarAnswer(sel, sel.ans.loc); }   // 選んだ点の答え（逆引き）が遠いか。検索で見つけた住所は、その位置が答えなので遠くない
@@ -1059,7 +1063,7 @@ async function selectPoint(lat, lng, known, approx, query, lotNote) {   // known
   renderSelTag(); renderSelMeta(); renderSelAns(); renderCands();   // 前の点の答えの位置・一覧は外す
   syncSelUi();
   if (known) return;
-  const r = await reverseGeocodeFull(lat, lng);
+  const r = await reverseAny(lat, lng);
   if (seq !== selSeq) return;   // 取得中に選び直された・閉じられた
   setSelAnswer(r);
 }
@@ -1086,7 +1090,7 @@ function moveSel(lat, lng) {
   const seq = ++selSeq;
   clearTimeout(moveTimer);
   moveTimer = setTimeout(async () => {
-    const r = await reverseGeocodeFull(lat, lng);
+    const r = await reverseAny(lat, lng);
     if (seq !== selSeq) return;   // 待っている間に、また動かした・閉じた
     setSelAnswer(r);
   }, MOVE_LOOKUP_MS);
@@ -1444,6 +1448,30 @@ async function parcelLookup(q) {   // { kind: "exact" | "near" | "none", lot, ro
 function parcelResult(row) {   // 筆 1 つを、Google の検索結果と同じ形に（showResult と一覧がそのまま使えるように）。倍率 19 で寄る（枠と番号が見える）
   const f = row.f;
   return { formatted_address: (row.d.prefix || "") + f.a + " " + f.c, geometry: { location: { lat: () => f.la, lng: () => f.lo }, location_type: "APPROXIMATE" }, address_components: [], types: ["parcel"], mapZoom: 19 };
+}
+// 点の住所（現在地の見出し・選んだ点・訂正の窓の候補）は、筆データから先に引く（2026-12-31、本人の指示「住所検索の問い合わせ先を筆に変更。筆から見つからない場合に Google などに問い合わせ」）。
+// 点を含む、番号のある筆（不可視の筆は含まない）があれば、その地区の名前と番地を答えにする（Google・Yahoo は呼ばない＝回数の枠も使わない）。
+// どの筆にも入っていない（道・筆データの無い所）・筆データを読めない・遅い（PARCEL_REV_MS）・「筆を出さない」設定のときは、これまでどおり Google（現在地の自動の引きは、Client ID があれば Yahoo）。
+// 答えは reverseGeocodeFull と同じ形（src = "parcel" の印つき）。位置 loc は問い合わせた点そのもの（点が筆の中にあるので、距離は 0。筆の代表点にすると、広い筆で「遠い」と誤る）。住所は、Google と同じ「区域 + 番地」の続き（空白を入れない。見出しの整形 shortAddress が番地を落とさないため）。
+// 筆の位置は概略（古い図面は数十〜数百 m ずれうる）。窓・見出しに「筆データ」と印を出す。
+const PARCEL_REV_MS = 6000;
+function parcelOn() { try { return typeof parcelEnabled === "function" && !!parcelEnabled(); } catch (e) { return false; } }
+async function reverseParcel(lat, lng) {   // reverseGeocodeFull と同じ形の答えか、筆が見つからなければ null
+  if (!parcelOn()) return null;
+  const idx = await raceTimeout(parcelIndex().catch(() => null), PARCEL_REV_MS);
+  if (!idx) return null;
+  const near = idx.files.filter(e => e.bbox && lng >= e.bbox[0] - MEMO_BOX_MARGIN_LNG && lng <= e.bbox[2] + MEMO_BOX_MARGIN_LNG && lat >= e.bbox[1] - MEMO_BOX_MARGIN_LAT && lat <= e.bbox[3] + MEMO_BOX_MARGIN_LAT);   // 図面の置き直しで動く分の余裕（持ち主の探しと同じ 500 m）
+  const sets = [];
+  await raceTimeout(Promise.all(near.map(async e => { try { sets.push({ file: e.file, d: await parcelData(e.file) }); } catch (er) {} })), PARCEL_REV_MS);
+  const hit = parcelAt(sets.slice(), lat, lng, false);
+  if (!hit) return null;
+  const full = (hit.d.prefix || "") + hit.f.a + hit.f.c;
+  return { address: full, comps: [], loc: { lat, lng }, locType: "PARCEL", cands: [{ types: "parcel", lt: "PARCEL", d: 0, full, chosen: true }], src: "parcel" };
+}
+function reverseAny(lat, lng, here) {   // 点の住所: ① 筆データ ② Google（here: 現在地の自動の引きなら、Client ID があれば Yahoo）。筆データを使わない（トークンなし・「出さない」設定）ときは、待たずにすぐ Google へ（これまでと同じ順序）
+  const google = () => (here ? reverseHere(lat, lng) : reverseGeocodeFull(lat, lng));
+  if (!parcelOn()) return google();
+  return reverseParcel(lat, lng).catch(() => null).then(p => p || google());
 }
 // メモ（保存した訂正）から探す（2026-12-27、本人の指示「検索の優先度は メモ → 筆データ → Google」）。入れた文字が番地で終わるとき、保存した住所（pin.address）が同じ番地のものを探す。
 // 自分で直した住所なので、位置は本物（「おおよそ」にしない）。同じ番地が無いとき、入れた番地が枝番なしなら、その枝番（123 に対する 123-1・123-2）を「近い番地」で出す。
