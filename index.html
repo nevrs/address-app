@@ -2576,9 +2576,10 @@ const PARCEL_STROKE = "rgba(178,52,32,0.75)", PARCEL_FILL = "rgba(178,52,32,0.07
 const PARCEL_STROKE_NOANCHOR = "rgba(224,112,0,0.95)", PARCEL_FILL_NOANCHOR = "rgba(224,112,0,0.08)", PARCEL_DASH = [5, 3];   // 位置合わせの間だけ: 目印のない図面の筆は、橙の破線（目印のある図面と見分ける）
 const PARCEL_STROKE_MARK = "rgba(230,81,0,0.95)", PARCEL_FILL_MARK = "rgba(255,152,0,0.35)";   // 線で分けるとき、新しい図面になる筆（橙）
 const PARCEL_FONT = "11px -apple-system, 'Hiragino Sans', sans-serif";
+const PARCEL_UNKNOWN = "番地不明-", PARCEL_TEXT_UNKNOWN = "#8c8c8c";   // 番地の書かれていない家: 名前は「番地不明-」+ 仮の記号（例: A02）。記号だけを、薄い灰色で出す（本人が番地を伝えるときの目印。住所の問い合わせには使わない）
 // 描く（canvas の ctx に）。ids: 描く筆の番号、toPx(緯度, 経度) → [x, y]（canvas の中の画素）、o: { labels, zoom }。描いた筆の数を返す
 // 番号は、筆の枠（画素）が文字より大きいものだけ。枠が潰れた筆（代表点だけ）は、十分寄った（PARCEL_LABEL_ZOOM + 1 以上）ときだけ
-// 数字でない地番（道・水など、数字で始まらないもの。is_numeric_chiban = false）は、枠を薄くして、番号は出さない
+// 数字でない地番（道・水など、数字で始まらないもの。is_numeric_chiban = false）は、枠を薄くして、番号は出さない。ただし「番地不明-」で始まる名前（番地の書かれていない家）は、そのあとの記号だけを薄い灰色で出す
 // o.mark: 線で分けるとき、新しい図面になる筆の集まり（橙で塗る）。o.frames: 位置合わせの間。各図面の最外枠を緑で。o.unanchored: 位置合わせの間。目印のない図面（図面番号のある筆で、その図面に目印が無い）の筆を、橙の破線で。o.hideSheet: 合わせ中の図面（画面に固定の枠で見せるので、地図の上の枠は出さない）
 function drawParcels(ctx, d, ids, toPx, o) {
   ctx.lineJoin = "round"; ctx.lineWidth = 1;
@@ -2628,13 +2629,15 @@ function drawParcels(ctx, d, ids, toPx, o) {
   ctx.font = PARCEL_FONT; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineWidth = 3; ctx.lineJoin = "round";
   for (const [i, x0, x1, y0, y1] of px) {
     const f = d.feats[i];
-    if (!f.n) continue;
+    const unk = !f.n && f.c.startsWith(PARCEL_UNKNOWN) && f.c.length > PARCEL_UNKNOWN.length;   // 番地の書かれていない家
+    if (!f.n && !unk) continue;
+    const txt = unk ? f.c.slice(PARCEL_UNKNOWN.length) : f.c;
     const q = toPx(f.la, f.lo);
-    const tw = ctx.measureText(f.c).width;
+    const tw = ctx.measureText(txt).width;
     if (f.rings.length) { if (x1 - x0 < tw + 4 || y1 - y0 < 14) continue; }
     else if (o.zoom <= PARCEL_LABEL_ZOOM) continue;
-    ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.strokeText(f.c, q[0], q[1]);
-    ctx.fillStyle = "#7a1f12"; ctx.fillText(f.c, q[0], q[1]);
+    ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.strokeText(txt, q[0], q[1]);
+    ctx.fillStyle = unk ? PARCEL_TEXT_UNKNOWN : "#7a1f12"; ctx.fillText(txt, q[0], q[1]);
   }
   return px.length;
 }
