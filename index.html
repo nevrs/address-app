@@ -61,12 +61,8 @@
   #usage { margin: 8px; padding: 3px 8px; border-radius: 6px; background: rgba(255,255,255,.92); color: #555; font-size: 12px; line-height: 1.4; box-shadow: 0 1px 3px rgba(0,0,0,.3); pointer-events: none; }   /* 地図の左上。Google への問い合わせの数え（目安） */
   #baseCtl { margin: 8px; text-align: right; }   /* 地図の右上。Google / 地理院の切り替え */
   #baseCtl button { touch-action: manipulation; font-size: 13px; padding: 6px 10px; background: rgba(255,255,255,.95); border: 1px solid #bbb; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
-  #baseCtl .credit { display: inline-block; margin-top: 4px; padding: 2px 6px; background: rgba(255,255,255,.9); border-radius: 4px; font-size: 11px; color: #1a0dab; }   /* 地理院タイルの出典（地理院のときだけ） */
-  #baseCtl .credit[hidden] { display: none; }
   #baseCtl .zoomNote { display: block; margin-top: 4px; padding: 2px 6px; background: rgba(255,255,255,.9); border-radius: 4px; font-size: 11px; color: #444; }   /* 倍率（地理院のときだけ）。18 を超えたら「引き伸ばし」 */
   #baseCtl .zoomNote[hidden] { display: none; }
-  #baseCtl .parcelCredit { display: block; margin-top: 4px; margin-left: auto; max-width: 72vw; padding: 2px 6px; background: rgba(255,255,255,.9); border-radius: 4px; font-size: 11px; line-height: 1.35; color: #7a1f12; }   /* 筆の出典と注意（筆を描いているときだけ） */
-  #baseCtl .parcelCredit[hidden] { display: none; }
   #nudge { margin: 8px; display: grid; grid-template-columns: repeat(3, 38px); grid-template-rows: repeat(3, 38px); gap: 3px; pointer-events: none; }   /* 選んだ場所の微調整。空きのマスは、地図の操作の邪魔をしない */
   #nudge[hidden] { display: none; }
   #nudge button { pointer-events: auto; touch-action: manipulation; padding: 0; font-size: 16px; line-height: 1; background: rgba(255,255,255,.92); border: 1px solid #bbb; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
@@ -119,7 +115,7 @@
   #alignTop .set button { min-height: 34px; font-size: 13px; }
   #alignbar button.primary { color: #fff; background: #1a73e8; border-color: #1a73e8; }
   #alignbar button:disabled { opacity: .45; }
-  body.aligning #baseCtl .credit, body.aligning #baseCtl .zoomNote, body.aligning #baseCtl .parcelCredit { display: none; }   /* 位置合わせの間は、地図の上の説明の箱（出典・倍率・筆の注意）を出さない。ふだんの画面では出る */
+  body.aligning #baseCtl .zoomNote { display: none; }   /* 位置合わせの間は、地図の上の倍率の箱を出さない。ふだんの画面では出る */
   #syncBtn.busy { color: #888; }
   #syncBtn.ok { border-color: #2e7d32; }
   #syncBtn.err { color: #b3261e; border-color: #b3261e; }
@@ -207,6 +203,7 @@
   <details id="noteSec">
     <summary>筆データの説明・出典</summary>
     <div class="note">非公開のデータ用リポの parcels/ から読む（トークンが要る）。倍率 17 以上で出る。</div>
+    <div class="note" style="margin-top:6px">地図（地理院で見るとき）: <a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener noreferrer">出典: 地理院タイル</a></div>
     <div id="parcelMsg" class="note" style="margin-top:6px"></div>
   </details>
   <details id="syncSec">
@@ -2047,27 +2044,16 @@ function gsiMapType() {   // Google の「地図の種類」の形（tileSize / 
   };
 }
 let useGsi = true, baseCtl = null;
-function makeBaseControl() {   // 地図の右上に重ねる: 切り替えボタンと、地理院のときだけ出す出典
+function makeBaseControl() {   // 地図の右上に重ねる: 切り替えボタンと、地理院のときだけ出す倍率。出典（地理院タイル・筆データ）は、地図の上には置かず、設定の「筆データの説明・出典」に出す（画面の邪魔になるという本人の指摘）
   const el = document.createElement("div");
   el.id = "baseCtl";
   const btn = document.createElement("button");
   btn.type = "button";
-  const credit = document.createElement("a");
-  credit.className = "credit";
-  credit.textContent = "出典: 地理院タイル";
-  credit.href = "https://maps.gsi.go.jp/development/ichiran.html";
-  credit.target = "_blank";
-  credit.rel = "noopener noreferrer";   // このアプリの URL を、参照元として先方に送らない
   const zoomNote = document.createElement("span");
   zoomNote.className = "zoomNote";
-  const parcelCredit = document.createElement("span");   // 筆の出典と注意（parcels の節が出し入れする）
-  parcelCredit.className = "parcelCredit";
-  parcelCredit.hidden = true;
   el.appendChild(btn);
   el.appendChild(zoomNote);
-  el.appendChild(credit);
-  el.appendChild(parcelCredit);
-  return { el, btn, credit, zoomNote, parcelCredit };
+  return { el, btn, zoomNote };
 }
 function zoomNoteText(z) {   // 倍率の表示。18 を超えたら、タイルの引き伸ばしだと分かるように
   return "倍率 " + z + (z > GSI_NATIVE_ZOOM ? "・引き伸ばし" : "");
@@ -2082,7 +2068,6 @@ function applyBaseMap() {
   map.setMapTypeId(useGsi ? "gsi" : "roadmap");
   if (baseCtl) {
     baseCtl.btn.textContent = useGsi ? "Google に戻す" : "地理院で見る";
-    baseCtl.credit.hidden = !useGsi;
     renderZoomNote();
   }
 }
@@ -2704,13 +2689,7 @@ function renderParcelCanvas(ov) {   // 画面より半分ずつ広い範囲に�
   cv.style.display = n ? "" : "none";
   setParcelDrawn(n);
 }
-function setParcelDrawn(n) { parcelDrawn = n; renderParcelCredit(); }
-function renderParcelCredit() {   // 地図の右上の、出典と注意（筆を描いているときだけ）
-  if (!baseCtl || !baseCtl.parcelCredit) return;
-  const on = parcelDrawn > 0 && !!parcelIdx && !!parcelIdx.credit;
-  baseCtl.parcelCredit.hidden = !on;
-  baseCtl.parcelCredit.textContent = on ? parcelIdx.credit : "";
-}
+function setParcelDrawn(n) { parcelDrawn = n; }
 let parcelSeq = 0, parcelLoadSeq = 0;   // parcelLoadSeq: いま読み込んでいる最中の呼び出しの番号（0 = 読み込んでいない）
 function parcelLoading() { return parcelLoadSeq !== 0 && parcelLoadSeq === parcelSeq; }   // 地区を読み込んでいる最中か（新しい呼び出しや作り直しで番号が進めば、古い分は数えない）
 async function parcelRefresh() {   // 地図が止まったとき・設定を変えたとき: 映っている範囲に重なる地区を読み込んで描く
